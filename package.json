@@ -21,6 +21,7 @@
     ]
   },
   "files": [
+    "docs/bottom-bar.svg",
     "index.ts",
     "src"
   ],
