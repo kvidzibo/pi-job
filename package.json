@@ -1,6 +1,6 @@
 {
   "name": "@kvidzibo/pi-job",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Run long commands in the background and wake the Pi agent when they finish.",
   "type": "module",
   "license": "MIT",
