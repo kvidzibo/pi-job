@@ -6,7 +6,7 @@ polling, so you can still talk to it while a build runs.
 
 ## Install
 
-Requires Linux or macOS, Node.js 22.19+ and Pi 1.10.0+.
+Requires Linux or macOS, Node.js 22.19+ and Pi 1.10.0+. Not yet tested on macOS.
 
 ```sh
 pi install npm:@kvidzibo/pi-job
