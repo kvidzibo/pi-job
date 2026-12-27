@@ -3,52 +3,101 @@ import { inflateSync } from "node:zlib";
 import test from "node:test";
 import { FooterComponent, type ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { Container, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { defaultBar, readBar, type BarItem } from "../src/bar.ts";
+import { barEditor } from "../src/bar-editor.ts";
 import { card, renderCard, statusMark } from "../src/card.ts";
-import { footer, span, upload } from "../src/footer.ts";
+import { views, type View } from "../src/config.ts";
+import { footer } from "../src/footer.ts";
+import { upload } from "../src/icons.ts";
 import type { Job, Jobs } from "../src/jobs.ts";
 
 const theme = { fg: (_: string, text: string) => text, bold: (text: string) => text, getFgAnsi: () => "" } as unknown as ExtensionUIContext["theme"];
 const job = (id: number, seconds: number, extra?: Partial<Job>): Job =>
   ({ id, command: "npm  run\ntest", log: `/missing/${id}.log`, minutes: 60, startedAt: performance.now() - seconds * 1000, ...extra });
 
-test("the footer shows the count and longest time, and disappears without jobs", () => {
-  const shown: (string | undefined)[] = [];
-  const jobs = { running: [] as Job[] };
-  const bar = footer({ theme, setStatus: (_: string, text?: string) => shown.push(text), setWidget() {} } as unknown as ExtensionUIContext, jobs as unknown as Jobs);
-  bar.paint(true);
-  jobs.running = [job(1, 13 * 60)];
-  bar.paint(true);
-  jobs.running.push(job(2, 3840));
-  bar.paint(true);
-  bar.paint(false);
+const ended = (id: number, seconds: number, extra: Partial<Job> = { code: 0 }) => {
+  const result = job(id, seconds, extra);
+  return { ...result, endedAt: result.startedAt + seconds * 1000 };
+};
+
+test("the footer shows the longest running time, then the total time, with outcomes", () => {
+  let shown: string | undefined;
+  const jobs = { running: [] as Job[], finished: [] as Job[] };
+  const bar = footer({ theme, setStatus: (_: string, text?: string) => { shown = text; }, setWidget() {} } as unknown as ExtensionUIContext,
+    jobs as unknown as Jobs, defaultBar);
+  const text = () => {
+    bar.paint();
+    return shown?.replaceAll("\u2063", "").replaceAll("\u00a0", " ");
+  };
+  assert.equal(text(), undefined);
+  jobs.running = [job(1, 784), job(2, 3840)];
+  assert.equal(text(), "◷ 2  1:04:00");
+  jobs.running = [job(1, 784)];
+  jobs.finished = [ended(2, 3840), ended(3, 5, { code: 1 }), ended(4, 60, { stop: "limit" }), ended(5, 10, { stop: "agent" })];
+  assert.equal(text(), "◷ 1  13:04  ✔ 1  ✘ 1  ⚠ 2");
+  jobs.running = [];
+  assert.equal(text(), "◷ Σ 1:05:15  ✔ 1  ✘ 1  ⚠ 2");
+  bar.setLayout([{ id: "failed", format: "long" }, { id: "totalTime", format: "long" }, { id: "completed", format: "off" }]);
+  assert.equal(text(), "✘ 1 failed  Total time 1:05:15");
+  bar.setLayout(readBar(false));
+  assert.equal(text(), undefined);
   bar.clear();
-  assert.deepEqual(shown.map(text => text?.replaceAll("\u2063", "")), ["◷ 1 job · 13m", "◷ 2 jobs · 1h 04m", undefined]);
-  assert.equal(span(59_999), "59s");
 });
 
-test("the clock icon is a complete tinted two-cell image", () => {
-  const rgba = inflateSync(Buffer.from(upload(70000, [1, 2, 3]).split(";")[1].slice(0, -2), "base64"));
-  assert.equal(rgba.length, 36 * 36 * 4);
-  assert.deepEqual([...rgba.subarray(0, 4)], [1, 2, 3, 0]);
-  assert.ok(rgba.some((value, i) => i % 4 === 3 && value === 255));
+test("icons are complete tinted images", () => {
+  for (const [glyph, cols] of [["◷", 2], ["✔", 3], ["✘", 2], ["⚠", 2]] as const) {
+    const image = upload(70000, glyph, [1, 2, 3]);
+    const rgba = inflateSync(Buffer.from(image.data.split(";")[1].slice(0, -2), "base64"));
+    assert.equal(image.cols, cols);
+    assert.equal(rgba.length, cols * 18 * 36 * 4);
+    assert.deepEqual([...rgba.subarray(0, 4)], [1, 2, 3, 0]);
+    assert.ok(rgba.some((value, i) => i % 4 === 3 && value > 200), glyph);
+  }
 });
 
-test("card rows fit, and each button matches its hit box", () => {
-  const jobs = [job(1, 784), job(2, 5), job(3, 1, { stop: "user" })];
-  for (const width of [30, 60, 120]) {
-    const { lines, hits } = renderCard(theme, width, 40, jobs, 2);
+test("the bar editor previews changes, and only Enter keeps them", () => {
+  const previews: BarItem[][] = [], results: (BarItem[] | undefined)[] = [];
+  const editor = barEditor({ ...theme, bg: (_: string, text: string) => text } as typeof theme, defaultBar,
+    items => previews.push(items), items => results.push(items));
+  const press = (...keys: string[]) => keys.forEach(key => editor.handleInput!(key));
+  press("\x1b[A", "\x1b[C", "\x1b[C"); // Up at the top and Right after Long do nothing.
+  assert.equal(previews.length, 1);
+  press("\x1b[1;3B", "\x1b[D", "\x1b[D");
+  const expected = [defaultBar[1], { id: "indicator", format: "off" }, ...defaultBar.slice(2)];
+  assert.deepEqual(previews.at(-1), expected);
+  assert.match(editor.render(80)[1], /^→ Indicator +Off   Short   Long +—$/);
+  for (const line of editor.render(30)) assert.ok(visibleWidth(line) <= 30, line);
+  press("\r", "\x1b");
+  assert.deepEqual(results, [expected, undefined]);
+  assert.equal(defaultBar[0].id, "indicator");
+});
+
+test("every view fits, lists running jobs first, and matches its hit boxes", () => {
+  const jobs = { running: [job(1, 784), job(4, 5), job(5, 1, { stop: "user" })],
+    finished: [ended(3, 137, { code: 2, command: "x".repeat(200) }), ended(2, 9)] };
+  for (const view of views) for (const width of [30, 60, 120]) {
+    const { lines, hits } = renderCard(theme, width, 60, jobs, { view, confirming: 4, expanded: new Set([1, 4]) });
     for (const line of lines) assert.ok(visibleWidth(line) <= width, line);
-    const labels = hits.map(({ id, y, x, end }) => [id, stripTerminalSequences(lines[y]).slice(x, end)]);
-    assert.deepEqual(labels, [[undefined, "Esc  close"], [1, "[ Cancel ]"], [2, "[ Confirm cancel ]"]]);
+    const ids = lines.flatMap(line => /^ (?:[▸▾] )?#(\d)/.exec(line)?.[1] ?? []);
+    assert.deepEqual(ids, ["5", "4", "1", "3", "2"], view);
+    const buttons = hits.filter(hit => hit.op !== "expand").map(({ op, id, y, x, end }) => [op, id, stripTerminalSequences(lines[y]).slice(x, end)]);
+    assert.deepEqual(buttons, [["cancel", 4, "[ Confirm cancel ]"], ["cancel", 1, "[ Cancel ]"], ["close", 0, "Esc  close"]], view);
+    if (view === "compact") assert.equal(hits.length, 8);
+    if (width >= 60) assert.ok(lines.some(line => /× failed.*exit 2/.test(line)), "a long command can't hide the reason");
   }
-  const many = Array.from({ length: 12 }, (_, i) => job(i + 1, 1));
-  for (const [count, height] of [[2, 12], [3, 12], [6, 12], [10, 12]]) {
-    const { lines, hits } = renderCard(theme, 80, height, many.slice(0, count));
-    assert.ok(lines.length <= height, `${count} jobs take ${lines.length} rows`);
-    assert.equal(hits.length, count + 1, "every job can be cancelled");
-  }
-  const { lines } = renderCard(theme, 30, 12, [...many, job(13, 1), job(14, 1), job(15, 1)]);
-  assert.match(lines.slice(11).join(" ").replace(/\s+/g, " "), /Also running: #10 #11 #12 #13 #14 #15/);
+});
+
+test("a long list scrolls to its last job", () => {
+  const jobs = { running: Array.from({ length: 12 }, (_, i) => job(i + 1, 1)), finished: [] };
+  const top = renderCard(theme, 80, 12, jobs, { view: "mixed" });
+  assert.equal(top.lines.length, 12);
+  assert.match(top.lines[0], /Jobs  12 ↕/);
+  const end = renderCard(theme, 80, 12, jobs, { view: "mixed", offset: 999 });
+  assert.equal(end.offset, end.maxOffset);
+  assert.match(end.lines.at(-1)!, /npm run test/);
+  const last = end.hits.find(hit => hit.id === 1)!;
+  assert.match(end.lines[last.y], /#1 .*Cancel/);
+  assert.ok(end.hits.every(hit => hit.y < 12));
 });
 
 test("clicking the footer opens the list, and two clicks cancel a job", t => {
@@ -60,10 +109,11 @@ test("clicking the footer opens the list, and two clicks cancel a job", t => {
   const tui = { children: [slot, new Container(), dock], terminal: { rows: 40 }, requestRender() {}, hasOverlay: () => false };
   let widget: any, input!: (data: string) => unknown;
   const cancelled: number[] = [];
-  const jobs = { running: [job(4, 10)] };
+  const jobs = { running: [job(4, 10)], finished: [] as Job[] };
+  let view: View = "mixed";
   const ui = { theme, onTerminalInput(handler: typeof input) { input = handler; return () => {}; },
     setWidget(_: string, factory?: (tui: unknown) => unknown) { widget?.dispose(); widget = factory?.(tui); } };
-  const list = card(ui as unknown as ExtensionUIContext, jobs as unknown as Jobs, id => cancelled.push(id));
+  const list = card(ui as unknown as ExtensionUIContext, jobs as unknown as Jobs, id => cancelled.push(id), () => view);
   const at = (type: string, x: number, y: number) => ({ type, x, y, button: "left", width: 80 }) as never;
   const click = (x: number, y: number) => { for (const type of ["press", "click"]) widget.handleMouse(at(type, x, y)); };
   const open = () => widget.render(80).length > 0;
@@ -90,8 +140,15 @@ test("clicking the footer opens the list, and two clicks cancel a job", t => {
   assert.equal(input("\x1b"), undefined, "a closed list leaves Esc to Pi");
   list.toggle();
   jobs.running = [];
-  assert.equal(open(), false);
-  assert.equal(input("\x1b"), undefined, "so does an empty one");
+  jobs.finished = Array.from({ length: 40 }, (_, i) => ended(i + 1, 1));
+  view = "compact";
+  assert.match(widget.render(80)[2], /▸ #40/, "finished jobs stay, and the view can change");
+  click(10, 2);
+  assert.match(widget.render(80)[2], /▾ #40/);
+  widget.handleMouse({ type: "wheel", wheelDelta: 1, x: 1, y: 3, width: 80 });
+  assert.match(widget.render(80)[2], /40\.log/);
+  assert.deepEqual(input("\x1b[6~"), { consume: true });
+  assert.match(widget.render(80)[2], /#35/);
   const hooked = dock.handleMouse;
   list.clear();
   assert.notEqual(dock.handleMouse, hooked);

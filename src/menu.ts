@@ -1,17 +1,29 @@
 import { DynamicBorder, getSettingsListTheme, type ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { Container, SettingsList, Text } from "@earendil-works/pi-tui";
-import type { Settings } from "./config.ts";
+import type { BarItem } from "./bar.ts";
+import { barEditor } from "./bar-editor.ts";
+import { views, type Settings, type View } from "./config.ts";
 
-export function menu(ui: ExtensionUIContext, settings: Settings, change: (patch: Partial<Settings>) => void) {
+const names: Record<View, string> = { mixed: "Mixed", compact: "Compact", detailed: "Detailed" };
+
+export function menu(ui: ExtensionUIContext, settings: Settings, change: (patch: Partial<Settings>) => void, preview: (items: BarItem[]) => void) {
+  let { bottomBar } = settings;
   return ui.custom<void>((_tui, theme, _keys, done) => {
     const list = new SettingsList([
       { id: "timeoutMinutes", label: "Time limit (minutes)", currentValue: String(settings.timeoutMinutes),
         values: ["15", "30", "60", "120", "240", "480"], description: "Used when a job sets no limit of its own." },
       { id: "logLines", label: "Log lines on wake", currentValue: String(settings.logLines),
         values: ["10", "20", "50", "100"], description: "How much of the log the agent sees when a job ends." },
-      { id: "bottomBar", label: "Bottom bar", currentValue: settings.bottomBar ? "On" : "Off",
-        values: ["On", "Off"], description: "Show running jobs in the footer." },
-    ], 10, getSettingsListTheme(), (id, value) => change({ [id]: id === "bottomBar" ? value === "On" : Number(value) }), () => done());
+      { id: "jobList", label: "Job list", currentValue: names[settings.jobList], values: views.map(view => names[view]),
+        description: "Mixed: details for running jobs, one line for finished ones. Compact: one line per job, click for its log. Detailed: details for every job." },
+      { id: "bottomBar", label: "Bottom bar", currentValue: "Customize", description: "Choose what the footer shows, and in which order.",
+        submenu: (_value, close) => barEditor(theme, bottomBar, preview, items => {
+          if (items) change({ bottomBar: bottomBar = items });
+          preview(bottomBar);
+          close();
+        }) },
+    ], 10, getSettingsListTheme(), (id, value) => change(id === "jobList"
+      ? { jobList: views.find(view => names[view] === value) } : { [id]: Number(value) }), () => done());
     const box = new Container();
     const rule = () => new DynamicBorder(text => theme.fg("border", text));
     box.addChild(rule());

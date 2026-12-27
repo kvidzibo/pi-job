@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { defaultBar, example, readBar } from "../src/bar.ts";
 import { defaults, loadSettings, saveSettings } from "../src/config.ts";
 
 test("settings fall back per field, keep unknown fields, and never replace a broken file", async t => {
@@ -18,10 +19,21 @@ test("settings fall back per field, keep unknown fields, and never replace a bro
   assert.deepEqual(await loadSettings(), defaults);
   await writeFile(file, '{"timeoutMinutes": -1, "logLines": 50, "other": 1}');
   assert.deepEqual(await loadSettings(), { ...defaults, logLines: 50 });
-  await saveSettings({ bottomBar: false });
-  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { timeoutMinutes: -1, logLines: 50, other: 1, bottomBar: false });
+  await saveSettings({ jobList: "compact" });
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { timeoutMinutes: -1, logLines: 50, other: 1, jobList: "compact" });
+  assert.equal((await loadSettings()).jobList, "compact");
   await writeFile(file, "{broken");
   await assert.rejects(loadSettings(), /Invalid pi-job\.json/);
   await assert.rejects(saveSettings({ logLines: 10 }), /Invalid pi-job\.json/);
   assert.equal(await readFile(file, "utf8"), "{broken");
+});
+
+test("a saved bar keeps its order, and an invalid one falls back", () => {
+  const moved = [...defaultBar.slice(1), { ...defaultBar[0], format: "long" as const }];
+  assert.deepEqual(readBar(moved), moved);
+  for (const value of [undefined, true, moved.slice(1), [...moved, moved[0]], moved.with(0, { id: "running", format: "huge" } as never)]) {
+    assert.equal(readBar(value), defaultBar);
+  }
+  assert.ok(readBar(false).every(item => item.format === "off"), "the old switch still hides the bar");
+  assert.equal(example({ id: "totalTime", format: "short" }), "Σ 32:35");
 });

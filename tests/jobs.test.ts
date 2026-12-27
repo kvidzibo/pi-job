@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { clock, Jobs, outcome, tail, type Job } from "../src/jobs.ts";
+import { clock, Jobs, outcome, tail, trackFinished, type Job } from "../src/jobs.ts";
 import { report } from "../src/message.ts";
 
 function setup(t: TestContext, grace?: number) {
@@ -32,17 +32,30 @@ function alive(pid: number) {
 }
 
 test("a finished job keeps its exit status and log, in finishing order", async t => {
-  const { jobs, start } = setup(t);
-  const slow = await start("echo out; echo err >&2; sleep 0.3; exit 3");
+  const { dir, jobs, start } = setup(t);
+  const slow = await start("echo out; echo err >&2; until [ -e go ]; do sleep 0.05; done; exit 3");
   const fast = await start("kill -SEGV $$");
   assert.deepEqual(jobs.running, [slow, fast]);
+  await until(() => jobs.unseen.length === 1);
+  writeFileSync(join(dir, "go"), "");
   await until(() => jobs.unseen.length === 2);
   assert.deepEqual(jobs.unseen, [fast, slow]);
   assert.equal(outcome(slow), "exit 3");
   assert.equal(outcome(fast), "killed by SIGSEGV");
   assert.deepEqual(tail(slow.log, 5), ["out", "err"]);
-  assert.deepEqual(jobs.running, []);
+  assert.deepEqual([jobs.running, jobs.finished], [[], [fast, slow]]);
   await assert.rejects(jobs.stop(slow.id, "agent"), /No running job #1/);
+});
+
+test("jobs handed over by version 0.1 keep a history", () => {
+  const [a, b, c] = [1, 2, 3].map(id => ({ id }) as Job);
+  const jobs = { running: [a], unseen: [b] } as unknown as Jobs;
+  trackFinished(jobs);
+  assert.deepEqual(jobs.finished, [b]);
+  Object.assign(jobs, { running: [c], unseen: [] });
+  assert.deepEqual(jobs.finished, [a, b]);
+  Object.assign(jobs, { running: [] });
+  assert.deepEqual(jobs.finished, [a, b, c]);
 });
 
 test("a job that cannot start is reported to the caller only", async t => {
@@ -60,7 +73,7 @@ test("cancelling stops stubborn children in other process groups", async t => {
   assert.ok(alive(child));
   assert.equal(await jobs.stop(job.id, "agent"), job);
   assert.equal(alive(child), false);
-  assert.deepEqual(jobs.unseen, [], "the agent already knows");
+  assert.deepEqual([jobs.unseen, jobs.finished], [[], [job]], "the agent already knows");
 });
 
 test("helpers left behind by the shell are stopped before the job is reported", async t => {

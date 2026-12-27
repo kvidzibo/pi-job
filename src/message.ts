@@ -1,13 +1,13 @@
 import type { MessageRenderer, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { Box, Text } from "@earendil-works/pi-tui";
-import { clock, elapsed, outcome, tail, type Job } from "./jobs.ts";
+import { clock, elapsed, outcome, result, tail, type Job } from "./jobs.ts";
 
 interface Details { id: number; command: string; log: string; outcome: string; duration: string; ok: boolean; stopped: boolean; lines: string[] }
 
 export function report(job: Job, count: number) {
   const lines = tail(job.log, count);
   const details: Details = { id: job.id, command: job.command, log: job.log, outcome: outcome(job),
-    duration: clock(elapsed(job)), ok: !job.stop && job.code === 0, stopped: !!job.stop, lines };
+    duration: clock(elapsed(job)), ok: result(job) === "completed", stopped: result(job) === "stopped", lines };
   // Pi sends custom messages as user text, so keep the log inside its boundary.
   const output = lines.join("\n").replace(/<(?=\/?untrusted-job-output\b)/gi, "&lt;");
   const content = `Background job #${job.id} ended: ${details.outcome} after ${details.duration}.\n` +
