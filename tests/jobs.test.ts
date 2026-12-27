@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -54,7 +54,7 @@ test("a job that cannot start is reported to the caller only", async t => {
 test("cancelling stops stubborn children in other process groups", async t => {
   const { dir, jobs, start } = setup(t, 200);
   // `set -m` gives the background job its own process group.
-  const job = await start(`trap '' TERM; set -m; (trap '' TERM; echo $BASHPID > child; while :; do sleep 0.05; done) & wait; sleep 60`);
+  const job = await start(`trap '' TERM; set -m; (trap '' TERM; sh -c 'echo $PPID' > child; while :; do sleep 0.05; done) & wait; sleep 60`);
   let child = 0;
   await until(() => { try { return child = Number(readFileSync(join(dir, "child"), "utf8")); } catch { return 0; } });
   assert.ok(alive(child));
@@ -66,11 +66,19 @@ test("cancelling stops stubborn children in other process groups", async t => {
 test("helpers left behind by the shell are stopped before the job is reported", async t => {
   const { dir, jobs, start } = setup(t, 200);
   // One in the shell's group, one stubborn helper in its own.
-  const job = await start("sleep 60 & echo $! > a; set -m; (trap '' TERM; echo $BASHPID > b; for i in {1..100}; do sleep 0.05; done) & sleep 0.2; exit 0");
+  const job = await start("sleep 60 & echo $! > a; set -m; (trap '' TERM; sh -c 'echo $PPID' > b; for i in {1..100}; do sleep 0.05; done) & sleep 0.2; exit 0");
   await until(() => jobs.unseen.length);
   const helpers = ["a", "b"].map(name => Number(readFileSync(join(dir, name), "utf8")));
   assert.deepEqual(helpers.map(alive), [false, process.platform !== "linux"]);
   assert.equal(outcome(job), "exit 0");
+});
+
+test("a helper started while stopping is stopped too", { skip: process.platform !== "linux" }, async t => {
+  const { dir, jobs, start } = setup(t);
+  const job = await start("set -m; trap 'sleep 60 & echo $! > late; exit 0' TERM; touch ready; while :; do sleep 0.05; done");
+  await until(() => existsSync(join(dir, "ready")));
+  await jobs.stop(job.id, "agent");
+  assert.equal(alive(Number(readFileSync(join(dir, "late"), "utf8"))), false);
 });
 
 test("cancelling during cleanup doesn't replace the real outcome", async t => {

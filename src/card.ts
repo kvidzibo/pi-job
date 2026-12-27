@@ -1,5 +1,5 @@
 import { FooterComponent, type ExtensionUIContext } from "@earendil-works/pi-coding-agent";
-import { Container, isKeyRelease, matchesKey, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { Container, isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import { clock, elapsed, tail, type Job, type Jobs } from "./jobs.ts";
 
 // Zero-width delimiter to find our status in the footer. Pi Child uses U+2062.
@@ -27,7 +27,9 @@ export function renderCard(theme: ExtensionUIContext["theme"], width: number, he
   const count = Math.max(0, Math.min(3, room - 4));
   for (const [i, job] of jobs.entries()) {
     if (room < 1 && lines.length === height - 1 && i < jobs.length - 1) {
-      row(theme.fg("muted", "Also running: " + jobs.slice(i).map(({ id }) => "#" + id).join(" ")));
+      // These need `/pi-job cancel ID`, so never cut an ID off.
+      const rest = "Also running: " + jobs.slice(i).map(({ id }) => "#" + id).join(" ");
+      for (const line of wrapTextWithAnsi(rest, space)) row(theme.fg("muted", line));
       break;
     }
     const button = job.stop || job.endedAt !== undefined ? "" : theme.fg("error", confirming === job.id ? "[ Confirm cancel ]" : "[ Cancel ]");

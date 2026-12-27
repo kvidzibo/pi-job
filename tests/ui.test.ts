@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { inflateSync } from "node:zlib";
 import test from "node:test";
-import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
-import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
-import { renderCard } from "../src/card.ts";
+import { FooterComponent, type ExtensionUIContext } from "@earendil-works/pi-coding-agent";
+import { Container, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { card, renderCard, statusMark } from "../src/card.ts";
 import { footer, span, upload } from "../src/footer.ts";
 import type { Job, Jobs } from "../src/jobs.ts";
 
@@ -47,7 +47,52 @@ test("card rows fit, and each button matches its hit box", () => {
     assert.ok(lines.length <= height, `${count} jobs take ${lines.length} rows`);
     assert.equal(hits.length, count + 1, "every job can be cancelled");
   }
-  const { lines } = renderCard(theme, 80, 12, many);
-  assert.equal(lines.length, 12);
-  assert.match(lines.at(-1)!, /Also running: #10 #11 #12/);
+  const { lines } = renderCard(theme, 30, 12, [...many, job(13, 1), job(14, 1), job(15, 1)]);
+  assert.match(lines.slice(11).join(" ").replace(/\s+/g, " "), /Also running: #10 #11 #12 #13 #14 #15/);
+});
+
+test("clicking the footer opens the list, and two clicks cancel a job", t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const bar = Object.assign(Object.create(FooterComponent.prototype), { render: () => ["~/app", `x ${statusMark}1 job${statusMark} y`] });
+  const dock = new Container(), slot = new Container();
+  dock.addChild(bar);
+  slot.addChild({ onSubmit() {}, render: () => [], invalidate() {} } as never);
+  const tui = { children: [slot, new Container(), dock], terminal: { rows: 40 }, requestRender() {}, hasOverlay: () => false };
+  let widget: any, input!: (data: string) => unknown;
+  const cancelled: number[] = [];
+  const jobs = { running: [job(4, 10)] };
+  const ui = { theme, onTerminalInput(handler: typeof input) { input = handler; return () => {}; },
+    setWidget(_: string, factory?: (tui: unknown) => unknown) { widget?.dispose(); widget = factory?.(tui); } };
+  const list = card(ui as unknown as ExtensionUIContext, jobs as unknown as Jobs, id => cancelled.push(id));
+  const at = (type: string, x: number, y: number) => ({ type, x, y, button: "left", width: 80 }) as never;
+  const click = (x: number, y: number) => { for (const type of ["press", "click"]) widget.handleMouse(at(type, x, y)); };
+  const open = () => widget.render(80).length > 0;
+  const button = () => {
+    const y = widget.render(80).findIndex((line: string) => /ancel \]/.test(line));
+    click(76, y);
+  };
+
+  dock.handleMouse!(at("click", 1, 1)); // Beside our item.
+  dock.handleMouse!(at("click", 3, 0)); // Another footer line.
+  assert.equal(open(), false);
+  dock.handleMouse!(at("click", 3, 1));
+  assert.equal(open(), true);
+  button();
+  assert.deepEqual(cancelled, []);
+  t.mock.timers.tick(5000); // The confirmation expires.
+  button();
+  assert.deepEqual(cancelled, []);
+  button();
+  assert.deepEqual(cancelled, [4]);
+
+  assert.deepEqual(input("\x1b"), { consume: true });
+  assert.equal(open(), false);
+  assert.equal(input("\x1b"), undefined, "a closed list leaves Esc to Pi");
+  list.toggle();
+  jobs.running = [];
+  assert.equal(open(), false);
+  assert.equal(input("\x1b"), undefined, "so does an empty one");
+  const hooked = dock.handleMouse;
+  list.clear();
+  assert.notEqual(dock.handleMouse, hooked);
 });

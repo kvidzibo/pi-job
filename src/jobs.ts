@@ -108,12 +108,12 @@ async function terminate(pid: number, grace: number) {
   signalGroups(groups, "SIGTERM");
   const gone = async (ms: number) => {
     for (const end = performance.now() + ms; performance.now() < end;) {
-      if (!signalGroups(groups, 0)) return true;
+      if (!signalGroups(groups, 0)) return;
       await sleep(25);
     }
-    return false;
   };
-  if (await gone(grace)) return;
+  await gone(grace);
+  // A cleanup handler may have started something new.
   signalGroups(addGroups(groups, pid), "SIGKILL");
   await gone(1000);
 }
