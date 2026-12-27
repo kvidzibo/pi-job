@@ -32,10 +32,12 @@ function alive(pid: number) {
 }
 
 test("a finished job keeps its exit status and log, in finishing order", async t => {
-  const { jobs, start } = setup(t);
-  const slow = await start("echo out; echo err >&2; sleep 0.3; exit 3");
+  const { dir, jobs, start } = setup(t);
+  const slow = await start("echo out; echo err >&2; until [ -e go ]; do sleep 0.05; done; exit 3");
   const fast = await start("kill -SEGV $$");
   assert.deepEqual(jobs.running, [slow, fast]);
+  await until(() => jobs.unseen.length === 1);
+  writeFileSync(join(dir, "go"), "");
   await until(() => jobs.unseen.length === 2);
   assert.deepEqual(jobs.unseen, [fast, slow]);
   assert.equal(outcome(slow), "exit 3");
