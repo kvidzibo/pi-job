@@ -55,8 +55,6 @@ It is hidden when nothing runs.
 In Pi's fullscreen mode, click it to list the jobs with their latest log lines
 and cancel one. `/pi-job list` and `/pi-job cancel ID` do the same from the keyboard.
 
-![Bottom bar with one job, several jobs, a job over an hour and the text icon](docs/bottom-bar.svg)
-
 ## Settings
 
 `/pi-job` opens the settings, saved in `pi-job.json` in Pi's agent directory:
