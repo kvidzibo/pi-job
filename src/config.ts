@@ -2,10 +2,14 @@ import { randomUUID } from "node:crypto";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { defaultBar, readBar, type BarItem } from "./bar.ts";
 import { maxMinutes } from "./jobs.ts";
 
-export interface Settings { timeoutMinutes: number; logLines: number; bottomBar: boolean }
-export const defaults: Settings = { timeoutMinutes: 60, logLines: 20, bottomBar: true };
+export const views = ["mixed", "compact", "detailed"] as const;
+export type View = typeof views[number];
+
+export interface Settings { timeoutMinutes: number; logLines: number; jobList: View; bottomBar: BarItem[] }
+export const defaults: Settings = { timeoutMinutes: 60, logLines: 20, jobList: "mixed", bottomBar: defaultBar };
 
 const path = () => join(getAgentDir(), "pi-job.json");
 
@@ -31,7 +35,8 @@ export async function loadSettings(): Promise<Settings> {
   return {
     timeoutMinutes: limit(raw.timeoutMinutes, maxMinutes, defaults.timeoutMinutes),
     logLines: limit(raw.logLines, 200, defaults.logLines),
-    bottomBar: raw.bottomBar !== false,
+    jobList: views.find(view => view === raw.jobList) ?? defaults.jobList,
+    bottomBar: readBar(raw.bottomBar),
   };
 }
 

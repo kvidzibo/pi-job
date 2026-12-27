@@ -1,80 +1,58 @@
-import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
-import { deleteKittyImage, getCapabilities } from "@earendil-works/pi-tui";
-import { randomInt } from "node:crypto";
-import { deflateSync, gunzipSync } from "node:zlib";
+import type { ExtensionUIContext, ThemeColor } from "@earendil-works/pi-coding-agent";
+import { formatItem, type BarId, type BarItem } from "./bar.ts";
 import { statusMark } from "./card.ts";
-import { clock, elapsed, type Jobs } from "./jobs.ts";
+import { icons } from "./icons.ts";
+import { clock, elapsed, result, type Jobs } from "./jobs.ts";
 
-// A 36 px alpha mask of a clock, two cells wide.
-const mask = "H4sIAAAAAAACA5WUvUtCURTADzzxLdUQ5FxT77W45QdFBaEStCUkgkZqrlZzVP+Bb0ktqQya25oaUxdHTV2aXhBBW6BgcDvnvqfe93wOneWejx/33HvPORfg3zKrbGwoM9PjrjVNZ1y+HnZlRyLzwQTR09IEEnxjNmkFbMhBn/vb2nE8fqx1uNFPWpBL8g2KytBWSgPyXIi7kOPVILxeg6qSb7xTkBLdGjfJMZbjinxH6YZnklpoVUyjzljdVG/ogC5Dz1Ci4Xs0GGuYqlzDQMpQ8V0GyzDJgIoH192k7SBdACcGShgKk1JERXFmVAxdkYKp2uDMQBeTUaWRzU9j8hj0ACzjcjKNyWLQB7CFy76FGWijBtrDYAhgE5fYmHmiErxHrAzlOh0zSw1e80ePmGsOF02or3TyQ9D3OhmacWa6e8fSKIvPBL0Id7e9IZfYJ2Nl8Q0jqJRsbTl/djZjVj5EtptqqjiNwcrvsKaQRrrqMCtyfdQbIDWFHhOkLPQYBKhX7207yRV09vwjO0mXrakiolIilhA8F3x2SiNKveazc27ZOWnMYDefjUaP8l1u9BK2AwZa9llu+iZuIaV0y59wKDk9mTtcML8O/Srknv4Hefzb26sL///b4A8cwZ7/EAUAAA==";
 const key = "pi-job";
-const screen = "pi-job-icon-screen";
+const gap = "\u00a0\u00a0"; // Pi collapses ASCII spaces in setStatus.
 
-// KITTY_WINDOW_ID alone can leak into other terminals or multiplexer panes.
-function directKitty() {
-  const { TERM, TERM_PROGRAM, KITTY_WINDOW_ID, TMUX, STY, ZELLIJ } = process.env;
-  return process.stdout.isTTY && KITTY_WINDOW_ID && TERM === "xterm-kitty" && (!TERM_PROGRAM || TERM_PROGRAM.toLowerCase() === "kitty") &&
-    !TMUX && !STY && !ZELLIJ && getCapabilities().images === "kitty";
-}
+export function footer(ui: ExtensionUIContext, jobs: Jobs, layout: BarItem[]) {
+  const icon = icons(ui);
+  let status: string | undefined, timer: NodeJS.Timeout | undefined;
 
-export function upload(id: number, rgb: number[]) {
-  const alpha = gunzipSync(Buffer.from(mask, "base64"));
-  const rgba = Buffer.alloc(4 * alpha.length);
-  alpha.forEach((a, i) => {
-    rgba.set(rgb, i * 4);
-    rgba[i * 4 + 3] = a;
-  });
-  return `\x1b_Ga=T,U=1,q=2,i=${id},f=32,s=36,v=36,o=z,c=2,r=1;${deflateSync(rgba).toString("base64")}\x1b\\`;
-}
-
-export function footer(ui: ExtensionUIContext, jobs: Jobs) {
-  const id = randomInt(65536, 0x1000000);
-  let tint: string | undefined, data = "", status: string | undefined, timer: NodeJS.Timeout | undefined;
-
-  // Only text belongs in setStatus: Pi redraws the whole screen for image lines.
-  function icon() {
-    const color = ui.theme.getFgAnsi("accent");
-    const rgb = color.match(/38;2;(\d+);(\d+);(\d+)m/);
-    if (!rgb || !directKitty()) return ui.theme.fg("accent", "◷");
-    if (color !== tint) {
-      // Kitty stores graphics separately on the normal and alternate screens.
-      if (!tint) ui.setWidget(screen, tui => {
-        let mode = tui.mode;
-        return { invalidate() {}, render() {
-          if (mode !== tui.mode) {
-            mode = tui.mode;
-            process.stdout.write(data);
-          }
-          return [];
-        } };
-      }, { placement: "belowEditor" });
-      tint = color;
-      data = upload(id, rgb.slice(1).map(Number));
-      process.stdout.write(data);
+  function text() {
+    const { running, finished } = jobs;
+    if (!running.length && !finished.length) return;
+    const { theme } = ui;
+    const values: Partial<Record<BarId, string>> = { indicator: icon.render(running.length ? "accent" : "muted", "◷") };
+    if (running.length) {
+      values.running = theme.fg("text", String(running.length));
+      values.elapsed = theme.fg("accent", clock(Math.max(...running.map(elapsed))));
+    } else values.totalTime = theme.fg("text", clock(finished.reduce((sum, job) => sum + elapsed(job), 0)));
+    for (const [id, color, glyph] of [["completed", "success", "✔"], ["failed", "error", "✘"], ["stopped", "warning", "⚠"]] satisfies [BarId, ThemeColor, string][]) {
+      const count = finished.filter(job => result(job) === id).length;
+      if (count) values[id] = icon.render(color, glyph) + " " + theme.fg("text", String(count));
     }
-    // Kitty reads the image ID from the placeholder's foreground color.
-    return `\x1b[38;2;${id >> 16};${(id >> 8) & 255};${id & 255}m` + "\u{10eeee}".repeat(2) + "\x1b[39m";
+    let line = "", previous: BarId | undefined;
+    for (const item of layout) {
+      const part = values[item.id] && formatItem(item, values[item.id]!);
+      if (!part) continue;
+      line += (line && (previous === "indicator" ? " " : gap)) + part;
+      previous = item.id;
+    }
+    return line ? statusMark + line + statusMark : undefined;
   }
 
-  function paint(show: boolean) {
-    const { running } = jobs;
+  function paint() {
     clearInterval(timer);
-    let next: string | undefined;
-    if (show && running.length) {
-      timer = setInterval(() => paint(show), 1000).unref();
-      const { theme } = ui;
-      next = statusMark + icon() + " " + theme.fg("text", `${running.length} job${running.length > 1 ? "s" : ""}`) +
-        " " + theme.fg("muted", clock(Math.max(...running.map(elapsed)))) + statusMark;
-    }
+    if (jobs.running.length) timer = setInterval(paint, 1000).unref();
+    const next = text();
     if (next === status) return;
     status = next;
     ui.setStatus(key, next);
   }
 
-  return { paint, clear() {
-    paint(false);
-    if (!tint) return;
-    ui.setWidget(screen, undefined);
-    process.stdout.write(deleteKittyImage(id));
-  } };
+  return {
+    paint,
+    setLayout(items: BarItem[]) {
+      layout = items;
+      paint();
+    },
+    clear() {
+      clearInterval(timer);
+      ui.setStatus(key, undefined);
+      icon.clear();
+    },
+  };
 }

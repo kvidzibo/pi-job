@@ -43,6 +43,10 @@ export function outcome({ stop, code, signal, minutes }: Job) {
   return signal ? `killed by ${signal}` : `exit ${code}`;
 }
 
+export function result({ stop, code }: Job) {
+  return stop ? "stopped" : code === 0 ? "completed" : "failed";
+}
+
 export function elapsed(job: Job) {
   return (job.endedAt ?? performance.now()) - job.startedAt;
 }
@@ -124,6 +128,8 @@ export class Jobs {
   #lastId = 0;
   /** Finished jobs the agent hasn't seen yet. */
   readonly unseen: Job[] = [];
+  /** Every finished job of the session, in finishing order. */
+  readonly finished: Job[] = [];
   onChange = () => {};
   readonly #dir: string;
   readonly #grace: number;
@@ -158,6 +164,7 @@ export class Jobs {
         // Helpers can outlive the shell. Nothing would limit or stop them later.
         await (entry.stopped ??= terminate(entry.pid, this.#grace));
         this.#running.delete(id);
+        this.finished.push(job);
         if (job.stop !== "agent") this.unseen.push(job);
         this.onChange();
       }) };

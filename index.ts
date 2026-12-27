@@ -77,7 +77,7 @@ export default function piJob(pi: ExtensionAPI) {
   }
 
   function changed() {
-    bar?.paint(!!session?.settings.bottomBar);
+    bar?.paint();
     deliver();
   }
 
@@ -119,6 +119,11 @@ export default function piJob(pi: ExtensionAPI) {
       if (session) {
         clearTimeout(session.unclaimed);
         session.unclaimed = undefined;
+        // Version 0.1 kept no finished jobs and had other settings.
+        if (!session.jobs.finished) {
+          Object.assign(session.jobs, { finished: [] });
+          session.settings = defaults;
+        }
       }
       delete host[handoff];
       session ??= await open();
@@ -132,8 +137,8 @@ export default function piJob(pi: ExtensionAPI) {
     bar?.clear();
     list?.clear();
     if (current.mode === "tui") {
-      bar = footer(current.ui, session.jobs);
-      list = card(current.ui, session.jobs, cancel);
+      bar = footer(current.ui, session.jobs, session.settings.bottomBar);
+      list = card(current.ui, session.jobs, cancel, () => session?.settings.jobList ?? defaults.jobList);
     }
     changed();
   });
@@ -199,16 +204,15 @@ export default function piJob(pi: ExtensionAPI) {
       const [op = "", id = "", ...rest] = args.trim().split(/\s+/);
       if (op === "cancel" && /^#?\d+$/.test(id) && !rest.length) return cancel(Number(id.replace("#", "")));
       if (op === "list" && !id && mode === "tui") {
-        return session.jobs.running.length ? list?.toggle() : ui.notify("No running jobs.", "info");
+        return session.jobs.running.length + session.jobs.finished.length ? list?.toggle() : ui.notify("No jobs yet.", "info");
       }
       if (op || mode !== "tui") return ui.notify("Usage: /pi-job [list | cancel ID]", "warning");
       let saving = Promise.resolve();
       await menu(ui, session.settings, patch => {
         if (!session) return;
         session.settings = { ...session.settings, ...patch };
-        changed();
         saving = saving.then(() => saveSettings(patch)).catch(error => ui.notify("Pi Job: " + error.message, "error"));
-      });
+      }, layout => bar?.setLayout(layout));
       await saving;
     },
   });

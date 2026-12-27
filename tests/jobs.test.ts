@@ -41,7 +41,7 @@ test("a finished job keeps its exit status and log, in finishing order", async t
   assert.equal(outcome(slow), "exit 3");
   assert.equal(outcome(fast), "killed by SIGSEGV");
   assert.deepEqual(tail(slow.log, 5), ["out", "err"]);
-  assert.deepEqual(jobs.running, []);
+  assert.deepEqual([jobs.running, jobs.finished], [[], [fast, slow]]);
   await assert.rejects(jobs.stop(slow.id, "agent"), /No running job #1/);
 });
 
@@ -60,7 +60,7 @@ test("cancelling stops stubborn children in other process groups", async t => {
   assert.ok(alive(child));
   assert.equal(await jobs.stop(job.id, "agent"), job);
   assert.equal(alive(child), false);
-  assert.deepEqual(jobs.unseen, [], "the agent already knows");
+  assert.deepEqual([jobs.unseen, jobs.finished], [[], [job]], "the agent already knows");
 });
 
 test("helpers left behind by the shell are stopped before the job is reported", async t => {

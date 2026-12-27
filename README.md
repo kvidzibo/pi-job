@@ -50,10 +50,28 @@ Logs stay in the system's temporary directory. Jobs run with your permissions.
 
 ## Bottom bar
 
-`◷ 2 jobs 13:04` shows how many jobs are running and the longest running time.
-It is hidden when nothing runs.
-In Pi's fullscreen mode, click it to list the jobs with their latest log lines
-and cancel one. `/pi-job list` and `/pi-job cancel ID` do the same from the keyboard.
+`◷ 2  13:04  ✔ 3  ✘ 1  ⚠ 1` means two jobs are running, the longest for 13:04.
+Three completed, one failed and one was cancelled or reached its time limit.
+When nothing runs, `◷ Σ 32:35` shows the total time of all jobs. Jobs that ran
+at the same time each count in full. The bar appears with the session's first job.
+
+To change it, open `/pi-job` → **Bottom bar**. Select a row with ↑/↓, choose
+**Off**, **Short** or **Long** with ←/→, and move it with Alt+↑/↓ or -/+. The
+footer previews your changes. Enter saves them, Esc discards them. Turn every
+row off to hide the bar.
+
+## Job list
+
+In Pi's fullscreen mode, click the bottom bar to list the session's jobs and
+cancel one. Running jobs come first, then the newest. Scroll with the mouse wheel
+or PgUp/PgDn. `/pi-job list` and `/pi-job cancel ID` do the same from the keyboard.
+
+Choose a view in `/pi-job` → **Job list**:
+
+- **Mixed** shows the command and latest log lines of running jobs, and one line
+  for each finished job. Failed jobs also show their last log line.
+- **Compact** shows one line per job. Click it for the log and the cancel button.
+- **Detailed** shows the command and latest log lines of every job.
 
 ## Settings
 
@@ -63,7 +81,8 @@ and cancel one. `/pi-job list` and `/pi-job cancel ID` do the same from the keyb
 | --- | --- | --- |
 | `timeoutMinutes` | 60 | Used when a job sets no limit of its own |
 | `logLines` | 20 | How much of the log the agent sees when a job ends |
-| `bottomBar` | `true` | Show running jobs in the footer |
+| `jobList` | `"mixed"` | `"mixed"`, `"compact"` or `"detailed"` |
+| `bottomBar` | every item `"short"` | Items in order, such as `{ "id": "failed", "format": "long" }` |
 
 ## Other extensions
 
