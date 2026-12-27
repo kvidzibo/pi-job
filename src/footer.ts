@@ -13,22 +13,26 @@ export function footer(ui: ExtensionUIContext, jobs: Jobs, layout: BarItem[]) {
 
   function text() {
     const { running, finished } = jobs;
-    if (!running.length && !finished.length) return;
     const { theme } = ui;
-    const values: Partial<Record<BarId, string>> = { indicator: icon.render(running.length ? "accent" : "muted", "◷") };
-    if (running.length) {
-      values.running = theme.fg("text", String(running.length));
-      values.elapsed = theme.fg("accent", clock(Math.max(...running.map(elapsed))));
-    } else values.totalTime = theme.fg("text", clock(finished.reduce((sum, job) => sum + elapsed(job), 0)));
-    for (const [id, color, glyph] of [["completed", "success", "✔"], ["failed", "error", "✘"], ["stopped", "warning", "⚠"]] satisfies [BarId, ThemeColor, string][]) {
-      const count = finished.filter(job => result(job) === id).length;
-      if (count) values[id] = icon.render(color, glyph) + " " + theme.fg("text", String(count));
+    function count(id: "completed" | "failed" | "stopped", color: ThemeColor, glyph: string) {
+      const total = finished.filter(job => result(job) === id).length;
+      return total && icon.render(color, glyph) + " " + theme.fg("text", String(total));
     }
+    const values: Record<BarId, () => string | number | false> = {
+      indicator: () => icon.render(running.length ? "accent" : "muted", "◷"),
+      running: () => running.length && theme.fg("text", String(running.length)),
+      elapsed: () => running.length && theme.fg("accent", clock(Math.max(...running.map(elapsed)))),
+      totalTime: () => !running.length && theme.fg("text", clock(finished.reduce((sum, job) => sum + elapsed(job), 0))),
+      completed: () => count("completed", "success", "✔"),
+      failed: () => count("failed", "error", "✘"),
+      stopped: () => count("stopped", "warning", "⚠"),
+    };
     let line = "", previous: BarId | undefined;
-    for (const item of layout) {
-      const part = values[item.id] && formatItem(item, values[item.id]!);
-      if (!part) continue;
-      line += (line && (previous === "indicator" ? " " : gap)) + part;
+    if (running.length + finished.length) for (const item of layout) {
+      // Rendering an icon uploads it, so skip hidden ones.
+      const value = item.format !== "off" && values[item.id]();
+      if (!value) continue;
+      line += (line && (previous === "indicator" ? " " : gap)) + formatItem(item, String(value));
       previous = item.id;
     }
     return line ? statusMark + line + statusMark : undefined;
@@ -36,7 +40,7 @@ export function footer(ui: ExtensionUIContext, jobs: Jobs, layout: BarItem[]) {
 
   function paint() {
     clearInterval(timer);
-    if (jobs.running.length) timer = setInterval(paint, 1000).unref();
+    if (jobs.running.length && layout.some(item => item.format !== "off")) timer = setInterval(paint, 1000).unref();
     const next = text();
     if (next === status) return;
     status = next;

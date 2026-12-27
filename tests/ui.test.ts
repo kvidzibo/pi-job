@@ -81,7 +81,7 @@ test("every view fits, lists running jobs first, and matches its hit boxes", () 
     const ids = lines.flatMap(line => /^ (?:[▸▾] )?#(\d)/.exec(line)?.[1] ?? []);
     assert.deepEqual(ids, ["5", "4", "1", "3", "2"], view);
     const buttons = hits.filter(hit => hit.op !== "expand").map(({ op, id, y, x, end }) => [op, id, stripTerminalSequences(lines[y]).slice(x, end)]);
-    assert.deepEqual(buttons, [["cancel", 4, "[ Confirm cancel ]"], ["cancel", 1, "[ Cancel ]"], ["close", undefined, "Esc  close"]], view);
+    assert.deepEqual(buttons, [["cancel", 4, "[ Confirm cancel ]"], ["cancel", 1, "[ Cancel ]"], ["close", 0, "Esc  close"]], view);
     if (view === "compact") assert.equal(hits.length, 8);
     if (width >= 60) assert.ok(lines.some(line => /× failed.*exit 2/.test(line)), "a long command can't hide the reason");
   }

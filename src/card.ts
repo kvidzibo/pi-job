@@ -7,7 +7,7 @@ import { clock, elapsed, outcome, result, tail, type Job, type Jobs } from "./jo
 export const statusMark = "\u2063";
 const key = "pi-job-card";
 
-type Hit = { op: "close" | "cancel" | "expand"; id?: number; y: number; x: number; end: number };
+type Hit = { op: "close" | "cancel" | "expand"; id: number; y: number; x: number; end: number };
 type Theme = ExtensionUIContext["theme"];
 
 // A finished log no longer changes.
@@ -97,7 +97,7 @@ export function renderCard(theme: Theme, width: number, height: number, { runnin
   hits = hits.filter(({ y }) => y >= offset && y < offset + room).map(hit => ({ ...hit, y: hit.y - offset + 2 }));
   row(theme.bold("Jobs") + theme.fg("accent", `  ${all.length}${maxOffset ? " ↕" : ""}`) +
     (running.length ? theme.fg("muted", `   ${running.length} running · ${finished.length} finished`) : ""),
-  theme.fg("muted", "Esc  close"), { op: "close" });
+  theme.fg("muted", "Esc  close"), { op: "close", id: 0 });
   rule();
   return { lines: [...lines, ...body.slice(offset, offset + room)], hits, offset, maxOffset };
 }
@@ -176,7 +176,7 @@ export function card(ui: ExtensionUIContext, jobs: Jobs, cancel: (id: number) =>
         // The list can move under the pointer between press and click.
         else if (hit && pressed && hit.op === pressed.op && hit.id === pressed.id) {
           const { op, id } = hit;
-          if (op === "close" || id === undefined) toggle();
+          if (op === "close") toggle();
           else if (op === "expand") {
             if (!expanded.delete(id)) expanded.add(id);
           } else if (confirming === id) {

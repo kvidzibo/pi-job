@@ -192,3 +192,13 @@ export class Jobs {
     process.off("exit", this.#exit);
   }
 }
+
+/** Adds `finished` to an instance from version 0.1, which only has the rest. */
+export function trackFinished(jobs: Omit<Jobs, "finished">) {
+  const known = new Set<Job>();
+  Object.defineProperty(jobs, "finished", { get() {
+    const { running, unseen } = jobs;
+    for (const job of [...running, ...unseen]) known.add(job);
+    return [...known].filter(job => !running.includes(job));
+  } });
+}

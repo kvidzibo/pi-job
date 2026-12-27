@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { clock, Jobs, outcome, tail, type Job } from "../src/jobs.ts";
+import { clock, Jobs, outcome, tail, trackFinished, type Job } from "../src/jobs.ts";
 import { report } from "../src/message.ts";
 
 function setup(t: TestContext, grace?: number) {
@@ -43,6 +43,17 @@ test("a finished job keeps its exit status and log, in finishing order", async t
   assert.deepEqual(tail(slow.log, 5), ["out", "err"]);
   assert.deepEqual([jobs.running, jobs.finished], [[], [fast, slow]]);
   await assert.rejects(jobs.stop(slow.id, "agent"), /No running job #1/);
+});
+
+test("jobs handed over by version 0.1 keep a history", () => {
+  const [a, b, c] = [1, 2, 3].map(id => ({ id }) as Job);
+  const jobs = { running: [a], unseen: [b] } as unknown as Jobs;
+  trackFinished(jobs);
+  assert.deepEqual(jobs.finished, [b]);
+  Object.assign(jobs, { running: [c], unseen: [] });
+  assert.deepEqual(jobs.finished, [a, b]);
+  Object.assign(jobs, { running: [] });
+  assert.deepEqual(jobs.finished, [a, b, c]);
 });
 
 test("a job that cannot start is reported to the caller only", async t => {

@@ -5,7 +5,7 @@ import { card } from "./src/card.ts";
 import { openCli, sessionDir, usage, type Command } from "./src/cli.ts";
 import { defaults, loadSettings, saveSettings, type Settings } from "./src/config.ts";
 import { footer } from "./src/footer.ts";
-import { Jobs, clock, elapsed, outcome, type Job } from "./src/jobs.ts";
+import { Jobs, clock, elapsed, outcome, trackFinished, type Job } from "./src/jobs.ts";
 import { menu } from "./src/menu.ts";
 import { renderReport, report } from "./src/message.ts";
 
@@ -121,7 +121,7 @@ export default function piJob(pi: ExtensionAPI) {
         session.unclaimed = undefined;
         // Version 0.1 kept no finished jobs and had other settings.
         if (!session.jobs.finished) {
-          Object.assign(session.jobs, { finished: [] });
+          trackFinished(session.jobs);
           session.settings = defaults;
         }
       }
