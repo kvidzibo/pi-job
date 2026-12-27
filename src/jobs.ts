@@ -1,0 +1,178 @@
+import { spawn, spawnSync } from "node:child_process";
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { once } from "node:events";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { getShellConfig } from "@earendil-works/pi-coding-agent";
+import { stripTerminalSequences } from "@earendil-works/pi-tui";
+
+export interface Request { command: string; cwd: string; env?: NodeJS.ProcessEnv; minutes: number }
+
+// "agent" cancellations are answered directly, so they don't wake the agent.
+type Stop = "agent" | "user" | "limit";
+
+export interface Job {
+  id: number;
+  command: string;
+  log: string;
+  minutes: number;
+  startedAt: number;
+  endedAt?: number;
+  code?: number | null;
+  signal?: string | null;
+  stop?: Stop;
+}
+
+interface Running { job: Job; pid: number; timer: NodeJS.Timeout; done: Promise<void>; stopped?: Promise<void> }
+
+// Node replaces delays above the signed 32-bit timer limit with 1 ms.
+export const maxMinutes = Math.floor(0x7fffffff / 60_000);
+
+export function outcome({ stop, code, signal, minutes }: Job) {
+  if (stop === "limit") return `stopped at the ${minutes} min time limit`;
+  if (stop) return stop === "user" ? "cancelled by the user" : "cancelled";
+  return signal ? `killed by ${signal}` : `exit ${code}`;
+}
+
+export function elapsed(job: Job) {
+  return (job.endedAt ?? performance.now()) - job.startedAt;
+}
+
+export function clock(ms: number) {
+  const seconds = Math.floor(ms / 1000);
+  const [h, m, s] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+export function tail(file: string, count: number, bytes = 65536) {
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, "r");
+    const { size } = fstatSync(fd);
+    const start = Math.max(0, size - bytes);
+    const buffer = Buffer.alloc(size - start);
+    const lines = buffer.toString("utf8", 0, readSync(fd, buffer, 0, buffer.length, start)).split("\n");
+    if (start && lines.length > 1) lines.shift(); // Probably cut mid-line.
+    const clean = lines.map(line => {
+      // A progress bar redraws its line. Keep only the final state.
+      const shown = stripTerminalSequences(line).split("\r").findLast(part => part.trim()) ?? "";
+      const text = shown.replace(/\t/g, "    ").replace(/\p{Cc}/gu, "").trimEnd();
+      return text.length > 300 ? text.slice(0, 300) + "…" : text;
+    });
+    while (clean.length && !clean.at(-1)) clean.pop();
+    return clean.slice(-count);
+  } catch {
+    return [];
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+// A job leads its own session. Its children may start further process groups,
+// so follow the tree. A group can only be joined from within its session.
+function addGroups(groups: Set<number>, root: number) {
+  const { stdout } = spawnSync("ps", ["-A", "-o", "pid=,ppid=,pgid="], { encoding: "utf8", timeout: 2000 });
+  const rows = (stdout ?? "").trim().split("\n").map(line => line.trim().split(/\s+/).map(Number));
+  const tree = new Set([root]);
+  for (const parent of tree) for (const [pid, ppid] of rows) if (ppid === parent) tree.add(pid);
+  // Processes whose parent died stay in a group we have already seen.
+  for (const [pid, , group] of rows) if (group > 1 && (tree.has(pid) || groups.has(group))) groups.add(group);
+  return groups;
+}
+
+function signalGroups(groups: Iterable<number>, signal: NodeJS.Signals | 0) {
+  let alive = false;
+  for (const group of groups) {
+    try {
+      process.kill(-group, signal);
+      alive = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EPERM") alive = true;
+    }
+  }
+  return alive;
+}
+
+async function terminate(pid: number, grace: number) {
+  const groups = addGroups(new Set([pid]), pid);
+  signalGroups(groups, "SIGTERM");
+  const gone = async (ms: number) => {
+    for (const end = performance.now() + ms; performance.now() < end;) {
+      if (!signalGroups(groups, 0)) return true;
+      await sleep(25);
+    }
+    return false;
+  };
+  if (await gone(grace)) return;
+  signalGroups(addGroups(groups, pid), "SIGKILL");
+  await gone(1000);
+}
+
+/** Outlives a reload: the next extension instance takes over the callbacks. */
+export class Jobs {
+  readonly #running = new Map<number, Running>();
+  #lastId = 0;
+  /** Finished jobs the agent hasn't seen yet. */
+  readonly unseen: Job[] = [];
+  onChange = () => {};
+  readonly #dir: string;
+  readonly #grace: number;
+  readonly #exit = () => { for (const { pid } of this.#running.values()) signalGroups(addGroups(new Set([pid]), pid), "SIGKILL"); };
+
+  constructor(dir: string, grace = 3000) {
+    this.#dir = dir;
+    this.#grace = grace;
+    process.on("exit", this.#exit);
+  }
+
+  get running() { return [...this.#running.values()].map(({ job }) => job); }
+  get started() { return this.#lastId > 0; }
+
+  async start({ command, cwd, env, minutes }: Request) {
+    const id = ++this.#lastId;
+    const log = join(this.#dir, id + ".log");
+    const fd = openSync(log, "wx", 0o600);
+    let child;
+    try {
+      const { shell, args } = getShellConfig();
+      // A new session, so aborting the agent's shell command can't reach it.
+      child = spawn(shell, [...args, command], { cwd, env, detached: true, stdio: ["ignore", fd, fd] });
+      const exited = once(child, "exit").catch(() => []);
+      await once(child, "spawn");
+      const job: Job = { id, command, log, minutes, startedAt: performance.now() };
+      const timer = setTimeout(() => { void this.stop(id, "limit"); }, minutes * 60_000);
+      timer.unref();
+      const entry: Running = { job, pid: child.pid!, timer, done: exited.then(async ([code, signal]) => {
+        clearTimeout(timer);
+        // Helpers can outlive the shell. Report only once they are gone too.
+        await entry.stopped;
+        Object.assign(job, { code, signal, endedAt: performance.now() });
+        this.#running.delete(id);
+        if (job.stop !== "agent") this.unseen.push(job);
+        this.onChange();
+      }) };
+      this.#running.set(id, entry);
+      child.unref();
+      this.onChange();
+      return job;
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  async stop(id: number, by: Stop) {
+    const entry = this.#running.get(id);
+    if (!entry) throw new Error(`No running job #${id}.`);
+    entry.job.stop ??= by;
+    entry.stopped ??= terminate(entry.pid, this.#grace);
+    await entry.done;
+    return entry.job;
+  }
+
+  async close() {
+    this.onChange = () => {};
+    await Promise.all([...this.#running.keys()].map(id => this.stop(id, "agent")));
+    process.off("exit", this.#exit);
+  }
+}

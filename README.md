@@ -1,0 +1,94 @@
+# pi-job
+
+Run long commands in the background and wake the [Pi](https://pi.dev) agent when
+they finish. The agent keeps working or ends its turn instead of sleeping and
+polling, so you can still talk to it while a build runs.
+
+## Install
+
+Requires Linux or macOS, Node.js 22.19+ and Pi 1.10.0+.
+
+```sh
+pi install npm:@kvidzibo/pi-job
+```
+
+Start a new session or run `/reload`.
+
+## Usage
+
+Ask Pi to run something slow. The extension tells the agent how to start it:
+
+```sh
+pi-job run [--timeout MINUTES] COMMAND
+pi-job cancel ID
+```
+
+`pi-job` stands for a private script created for each session, so nothing is
+added to your PATH. `run` returns a job ID and log path immediately. The command
+keeps the directory and environment it was started from. Pass it as one quoted
+shell string to use pipes, `&&` or variables.
+
+When a job ends, the agent gets its exit status, duration, log path and last log
+lines. An idle agent starts a new turn. A busy one sees the result after its
+current tool calls.
+
+- **Esc** stops the agent, not its jobs. Results that were waiting for the
+  aborted turn are added to the chat without restarting the agent.
+- **`/reload`** keeps jobs running.
+- **Quitting Pi**, or switching to another session, stops them. If Pi itself is
+  killed with `SIGKILL`, its jobs keep running without a time limit.
+- **Cancelling** and the **time limit** also stop the job's child processes,
+  with `SIGTERM` first and `SIGKILL` after 3 seconds.
+
+Logs stay in the system's temporary directory. Jobs run with your permissions.
+
+## Bottom bar
+
+`◷ 2 jobs · 13m` shows how many jobs are running and the longest running time.
+In Pi's fullscreen mode, click it to list the jobs with their latest log lines
+and cancel one. `/pi-job list` and `/pi-job cancel ID` do the same from the keyboard.
+
+## Settings
+
+`/pi-job` opens the settings, saved in `pi-job.json` in Pi's agent directory:
+
+| Setting | Default | |
+| --- | --- | --- |
+| `timeoutMinutes` | 60 | Used when a job sets no limit of its own |
+| `logLines` | 20 | How much of the log the agent sees when a job ends |
+| `bottomBar` | `true` | Show running jobs in the footer |
+
+## Other extensions
+
+An extension that acts when the agent finishes, such as a completion sound, can
+ask whether a job will wake it again. This is the same query as in
+[pi-delegate](https://github.com/kvidzibo/pi-delegate):
+
+```ts
+let busy = false;
+pi.events.emit("delegate:query-busy", { reply: (value: boolean) => { busy ||= value; } });
+```
+
+The reply is synchronous. It is `true` while jobs run and until the agent has
+received their results.
+
+pi-job is off in print mode and in child agents (`PI_SUBAGENT_DEPTH` of 1 or
+more), which exit with their turn.
+
+## Development
+
+```sh
+npm ci --ignore-scripts
+npm run check
+npm test
+```
+
+## Publishing
+
+Pushes to `main` run the tests on Node 22 and 24, then publish to npm with
+provenance if the version is new. To release, bump `package.json` and
+`package-lock.json` together in a PR.
+
+One-time setup: publish the first version by hand, then configure
+[npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) for
+repository `kvidzibo/pi-job`, workflow `publish.yml`, no environment.

@@ -1,0 +1,43 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { existsSync, realpathSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import test from "node:test";
+import { promisify } from "node:util";
+import { openCli, parse, sessionDir, type Command } from "../src/cli.ts";
+
+const run = (...argv: string[]) => parse({ argv, cwd: "/", env: {} });
+
+test("run takes shell source or an argv, and an optional time limit", () => {
+  assert.deepEqual(run("run", "a && b | c"), { op: "run", command: "a && b | c", minutes: undefined, cwd: "/", env: {} });
+  assert.partialDeepStrictEqual(run("run", "--timeout", "90", "npm", "test", "--", "it's here", ""),
+    { command: "npm test -- 'it'\\''s here' ''", minutes: 90 });
+  assert.partialDeepStrictEqual(run("run", "--", "-x"), { command: "-x" });
+  assert.deepEqual(run("cancel", "#12"), { op: "cancel", id: 12 });
+  for (const argv of [[], ["run"], ["run", " "], ["run", "--timeout", "x", "a"], ["run", "--bad", "a"], ["cancel"], ["cancel", "0"], ["wait"]]) {
+    assert.throws(() => run(...argv), /Usage:/, argv.join(" "));
+  }
+  for (const minutes of ["0", "99999999"]) assert.throws(() => run("run", "--timeout", minutes, "a"), /Choose a timeout/);
+});
+
+test("the private CLI passes on its directory and environment, and closes with its session", async t => {
+  const dir = sessionDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.equal(statSync(dir).mode & 0o077, 0);
+  const commands: Command[] = [];
+  const cli = await openCli(dir, async command => {
+    commands.push(command);
+    if (command.op === "cancel") throw new Error("No running job.");
+    return "started";
+  });
+  const cwd = realpathSync(tmpdir());
+  const invoke = (...args: string[]) => promisify(execFile)(process.execPath, [cli.file, ...args],
+    { cwd, env: { ...process.env, FIXTURE: "é\n1" }, timeout: 5000 });
+  assert.equal((await invoke("run", "echo 'hi'\n")).stdout, "started\n");
+  const [command] = commands;
+  assert.ok(command.op === "run");
+  assert.deepEqual([command.command, command.cwd, command.env.FIXTURE], ["echo 'hi'\n", cwd, "é\n1"]);
+  await assert.rejects(invoke("cancel", "4"), { code: 1, stderr: "No running job.\n" });
+  cli.close();
+  assert.equal(existsSync(cli.file), false);
+});

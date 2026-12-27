@@ -1,0 +1,161 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
+import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
+import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import piJob from "../index.ts";
+
+type Reply = (signal?: AbortSignal) => Promise<AssistantMessage["content"]>;
+const say = (text: string): Reply => async () => [{ type: "text", text }];
+const bash = (command: string): Reply => async () => [{ type: "toolCall", id: "call-" + Math.random(), name: "bash", arguments: { command } }];
+
+async function until(check: () => unknown) {
+  for (const end = Date.now() + 8000; !check();) {
+    assert.ok(Date.now() < end, "timed out waiting for " + check);
+    await sleep(10);
+  }
+}
+
+async function setup(t: TestContext) {
+  const dir = await mkdtemp(join(tmpdir(), "pi-job-session-"));
+  for (const [key, value] of Object.entries({ PI_CODING_AGENT_DIR: dir, PI_SUBAGENT_DEPTH: "0" })) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
+  await writeFile(join(dir, "models.json"), JSON.stringify({ providers: { fixture: {
+    api: "openai-completions", baseUrl: "http://127.0.0.1:1/v1", apiKey: "test", models: [{ id: "model" }],
+  } } }));
+  const settingsManager = SettingsManager.inMemory({ defaultProvider: "fixture", defaultModel: "model" });
+  let events!: ExtensionAPI["events"];
+  let settledBusy: boolean[] = [];
+  const busy = () => {
+    let result = false;
+    events.emit("delegate:query-busy", { reply: (value: boolean) => { result ||= value; } });
+    return result;
+  };
+  const resourceLoader = new DefaultResourceLoader({ cwd: dir, agentDir: dir, settingsManager,
+    noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+    extensionFactories: [pi => {
+      events = pi.events;
+      pi.on("agent_settled", () => { settledBusy.push(busy()); });
+    }, piJob] });
+  await resourceLoader.reload();
+  const { session } = await createAgentSession({ cwd: dir, agentDir: dir, resourceLoader, settingsManager,
+    sessionManager: SessionManager.create(dir, join(dir, "sessions")) });
+  const errors: string[] = [];
+  await session.bindExtensions({ mode: "rpc", onError: error => errors.push(error.error) });
+  const replies: Reply[] = [];
+  const requests: string[] = [];
+  function script(...next: Reply[]) { replies.push(...next); }
+  function connect() {
+    session.agent.streamFunction = (model, context, options) => {
+      const aborted = options?.signal?.aborted; // Pi still opens a stream after an aborted tool call.
+      if (!aborted) requests.push(JSON.stringify(context.messages.slice(-2)));
+      const stream = createAssistantMessageEventStream();
+      const counts = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+      const message = { role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id,
+        timestamp: Date.now(), usage: { ...counts, totalTokens: 0, cost: counts } } as unknown as AssistantMessage;
+      const reply = aborted ? async () => { throw options.signal!.reason; } : replies.shift() ?? say("unscripted");
+      void reply(options?.signal).then(content => {
+        const reason = content.some(part => part.type === "toolCall") ? "toolUse" : "stop";
+        stream.push({ type: "done", reason, message: { ...message, content, stopReason: reason } });
+      }, () => stream.push({ type: "error", reason: "aborted", error: { ...message, stopReason: "aborted" } }));
+      return stream;
+    };
+  }
+  connect();
+  let cli: string | undefined;
+  t.after(async () => {
+    await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+    session.dispose();
+    await rm(dirname(cli ?? join(dir, "cli")), { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true });
+  });
+  const results = () => session.sessionManager.getBranch().flatMap(entry =>
+    entry.type === "custom_message" && entry.customType === "pi-job" ? [entry.content as string] : []);
+  let prompt = "";
+  const unsubscribe = session.subscribe(event => { if (event.type === "agent_start") prompt = session.systemPrompt; });
+  await session.prompt("hello");
+  unsubscribe();
+  cli = /node '([^']+\/cli)' run/.exec(prompt)?.[1];
+  assert.ok(cli && existsSync(cli), "expected the CLI in the system prompt");
+  requests.length = 0;
+  settledBusy = [];
+  const run = (command: string) => promisify(execFile)(process.execPath, [cli!, "run", command], { cwd: dir });
+  return { dir, session, cli: cli!, run, script, connect, requests, results, errors, busy, settledBusy: () => settledBusy };
+}
+
+test("an agent can end its turn with a job running, then gets woken once", { timeout: 20000 }, async t => {
+  const s = await setup(t);
+  s.script(bash(`node '${s.cli}' run 'sleep 0.8; echo built; exit 2'`), say("waiting"), say("fixed"));
+  await s.session.prompt("build");
+  assert.match(s.requests[1], /Job #1 started\. Time limit: 60 min/);
+  assert.deepEqual(s.settledBusy(), [true], "alerts must wait for the job");
+  assert.deepEqual(s.results(), []);
+  await until(() => s.requests.length === 3);
+  await s.session.waitForIdle();
+  assert.match(s.requests[2], /Background job #1 ended: exit 2 after 0:0\d.*built/);
+  assert.equal(s.results().length, 1);
+  assert.deepEqual(s.settledBusy(), [true, false]);
+  assert.deepEqual(s.errors, []);
+});
+
+test("a busy agent gets every result after its current tool calls", { timeout: 20000 }, async t => {
+  const s = await setup(t);
+  s.script(bash(`node '${s.cli}' run 'echo one'; node '${s.cli}' run 'echo two'; sleep 0.6`), say("saw it"));
+  await s.session.prompt("go");
+  await s.session.waitForIdle();
+  await until(() => s.results().length === 2);
+  await s.session.waitForIdle();
+  assert.match(s.requests[1], /job #1 ended|job #2 ended/);
+  assert.deepEqual(s.errors, []);
+});
+
+test("Esc aborts the agent but not its job; results lost from the queue are still recorded", { timeout: 20000 }, async t => {
+  const s = await setup(t);
+  s.script(bash(`node '${s.cli}' run 'sleep 1.2; echo survived'; node '${s.cli}' run 'echo quick'; node '${s.cli}' run 'echo quick'; sleep 30`));
+  const prompt = s.session.prompt("go");
+  await until(() => s.session.agent.hasQueuedMessages());
+  await sleep(100); // Let the other quick job finish too.
+  s.session.clearQueue(); // As Esc does before aborting.
+  await s.session.abort();
+  await prompt;
+  assert.deepEqual(s.results().map(text => /#\d ended: exit 0/.exec(text)?.[0]).sort(), ["#2 ended: exit 0", "#3 ended: exit 0"]);
+  assert.equal(s.requests.length, 1, "Esc must not restart the agent");
+  assert.equal(s.busy(), true);
+  await until(() => s.requests.length === 2);
+  await s.session.waitForIdle();
+  assert.match(s.results()[2], /#1 ended: exit 0[^]*survived/);
+});
+
+test("jobs survive a reload, keep their CLI, and wake the same session", { timeout: 20000 }, async t => {
+  const s = await setup(t);
+  await s.run("sleep 1; echo done");
+  await s.session.reload();
+  s.connect();
+  assert.ok(existsSync(s.cli));
+  assert.equal(s.busy(), true);
+  assert.match((await s.run("true")).stdout, /Job #2 started/);
+  await until(() => s.results().length === 2);
+  await s.session.waitForIdle();
+  assert.equal(s.busy(), false);
+  assert.deepEqual(s.errors, []);
+});
+
+test("quitting stops jobs and closes the CLI but keeps the logs", { timeout: 20000 }, async t => {
+  const s = await setup(t);
+  await s.run("echo started; sleep 60; touch late");
+  await sleep(100);
+  await s.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+  assert.equal(existsSync(s.cli), false);
+  const log = join(dirname(s.cli), "1.log");
+  assert.ok(existsSync(log));
+  assert.deepEqual(s.results(), []);
+});

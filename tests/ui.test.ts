@@ -1,0 +1,45 @@
+import assert from "node:assert/strict";
+import { inflateSync } from "node:zlib";
+import test from "node:test";
+import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
+import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { renderCard } from "../src/card.ts";
+import { footer, span, upload } from "../src/footer.ts";
+import type { Job, Jobs } from "../src/jobs.ts";
+
+const theme = { fg: (_: string, text: string) => text, bold: (text: string) => text, getFgAnsi: () => "" } as unknown as ExtensionUIContext["theme"];
+const job = (id: number, seconds: number, extra?: Partial<Job>): Job =>
+  ({ id, command: "npm  run\ntest", log: `/missing/${id}.log`, minutes: 60, startedAt: performance.now() - seconds * 1000, ...extra });
+
+test("the footer shows the count and longest time, and disappears without jobs", () => {
+  const shown: (string | undefined)[] = [];
+  const jobs = { running: [] as Job[] };
+  const bar = footer({ theme, setStatus: (_: string, text?: string) => shown.push(text), setWidget() {} } as unknown as ExtensionUIContext, jobs as unknown as Jobs);
+  bar.paint(true);
+  jobs.running = [job(1, 13 * 60)];
+  bar.paint(true);
+  jobs.running.push(job(2, 3840));
+  bar.paint(true);
+  bar.paint(false);
+  bar.clear();
+  assert.deepEqual(shown.map(text => text?.replaceAll("\u2063", "")), ["◷ 1 job · 13m", "◷ 2 jobs · 1h 04m", undefined]);
+  assert.equal(span(59_999), "59s");
+});
+
+test("the clock icon is a complete tinted two-cell image", () => {
+  const rgba = inflateSync(Buffer.from(upload(70000, [1, 2, 3]).split(";")[1].slice(0, -2), "base64"));
+  assert.equal(rgba.length, 36 * 36 * 4);
+  assert.deepEqual([...rgba.subarray(0, 4)], [1, 2, 3, 0]);
+  assert.ok(rgba.some((value, i) => i % 4 === 3 && value === 255));
+});
+
+test("card rows fit, and each button matches its hit box", () => {
+  const jobs = [job(1, 784), job(2, 5), job(3, 1, { stop: "user" })];
+  for (const width of [30, 60, 120]) {
+    const { lines, hits } = renderCard(theme, width, 40, jobs, 2);
+    for (const line of lines) assert.ok(visibleWidth(line) <= width, line);
+    const labels = hits.map(({ id, y, x, end }) => [id, stripTerminalSequences(lines[y]).slice(x, end)]);
+    assert.deepEqual(labels, [[undefined, "Esc  close"], [1, "[ Cancel ]"], [2, "[ Confirm cancel ]"]]);
+  }
+  assert.match(renderCard(theme, 80, 8, jobs).lines.at(-1)!, /… 2 more/);
+});
