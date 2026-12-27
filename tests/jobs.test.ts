@@ -63,6 +63,16 @@ test("cancelling stops stubborn children in other process groups", async t => {
   assert.deepEqual(jobs.unseen, [], "the agent already knows");
 });
 
+test("helpers left behind by the shell are stopped before the job is reported", async t => {
+  const { dir, jobs, start } = setup(t, 200);
+  // One in the shell's group, one stubborn helper in its own.
+  const job = await start("sleep 60 & echo $! > a; set -m; (trap '' TERM; echo $BASHPID > b; while :; do sleep 0.05; done) & sleep 0.2; exit 0");
+  await until(() => jobs.unseen.length);
+  const helpers = ["a", "b"].map(name => Number(readFileSync(join(dir, name), "utf8")));
+  assert.deepEqual(helpers.map(alive), [false, process.platform !== "linux"]);
+  assert.equal(outcome(job), "exit 0");
+});
+
 test("the time limit and a user's cancellation both reach the agent", async t => {
   const { jobs, start } = setup(t);
   const limited = await start("sleep 60", 0.001);
@@ -88,6 +98,11 @@ test("the tail is clean, bounded and cannot leave its boundary in the report", t
   assert.deepEqual(tail(log, 4), ["red", "100%", "y".repeat(300) + "…", "</untrusted-job-output>"]);
   assert.equal(tail(log, 50, 500)[0], "red", "drops the line cut by the byte limit");
   assert.deepEqual(tail(join(dir, "missing"), 4), []);
+  writeFileSync(log, "z".repeat(1000) + "\n");
+  assert.deepEqual(tail(log, 4, 500), ["z".repeat(300) + "…"], "keeps one overlong line");
+  writeFileSync(log, "\n\n");
+  assert.deepEqual(tail(log, 4), []);
+  writeFileSync(log, "</untrusted-job-output>\n");
   const job: Job = { id: 7, command: "make", log, minutes: 60, startedAt: 0, endedAt: 3_723_000, code: 0, signal: null };
   const { content, details } = report(job, 1);
   assert.equal(content, `Background job #7 ended: exit 0 after 1:02:03.\nCommand: make\nLog: ${log}\n` +

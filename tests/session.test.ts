@@ -149,6 +149,42 @@ test("jobs survive a reload, keep their CLI, and wake the same session", { timeo
   assert.deepEqual(s.errors, []);
 });
 
+test("a result reaches only the session that started the job", { timeout: 20000 }, async t => {
+  const [a, b] = [await setup(t), await setup(t)];
+  await a.run("sleep 0.3; echo for-a");
+  await b.run("echo for-b");
+  await until(() => a.results().length && b.results().length);
+  await Promise.all([a.session.waitForIdle(), b.session.waitForIdle()]);
+  await sleep(200);
+  assert.deepEqual([a, b].map(s => s.results().map(text => /for-./.exec(text)?.[0])), [["for-a"], ["for-b"]]);
+  assert.deepEqual([a, b].map(s => s.requests.length), [1, 1]);
+});
+
+test("switching sessions stops jobs instead of waking the next one", { timeout: 20000 }, async t => {
+  const s = await setup(t);
+  await s.run("sleep 0.5; touch late");
+  await s.session.extensionRunner.emit({ type: "session_shutdown", reason: "new" });
+  await s.session.extensionRunner.emit({ type: "session_start", reason: "new" });
+  assert.equal(s.busy(), false);
+  assert.equal(existsSync(s.cli), false);
+  await sleep(800);
+  assert.equal(existsSync(join(s.dir, "late")), false);
+  assert.deepEqual([s.results(), s.requests], [[], []]);
+});
+
+test("a reload that removes the extension stops its jobs", { timeout: 20000 }, async t => {
+  const s = await setup(t);
+  await s.run("sleep 60");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await s.session.extensionRunner.emit({ type: "session_shutdown", reason: "reload" });
+  assert.ok(existsSync(s.cli));
+  t.mock.timers.tick(30_000);
+  t.mock.timers.reset();
+  assert.equal(existsSync(s.cli), false);
+  await s.session.extensionRunner.emit({ type: "session_start", reason: "reload" });
+  assert.equal(s.busy(), false, "a late instance starts afresh");
+});
+
 test("quitting stops jobs and closes the CLI but keeps the logs", { timeout: 20000 }, async t => {
   const s = await setup(t);
   await s.run("echo started; sleep 60; touch late");

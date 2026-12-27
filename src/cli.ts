@@ -10,8 +10,6 @@ export type Command = { op: "run"; command: string; minutes?: number; cwd: strin
 
 export const usage = "run [--timeout MINUTES] COMMAND | cancel ID";
 
-const quote = (arg: string) => /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`;
-
 export function parse({ argv, cwd, env }: { argv: string[]; cwd: string; env: NodeJS.ProcessEnv }): Command {
   const invalid = new Error("Usage: pi-job " + usage);
   const [op, ...args] = argv;
@@ -28,10 +26,11 @@ export function parse({ argv, cwd, env }: { argv: string[]; cwd: string; env: No
     minutes = Number(value);
     if (minutes < 1 || minutes > maxMinutes) throw new Error(`Choose a timeout from 1 to ${maxMinutes} minutes.`);
   }
-  // One argument is shell source. Several are an argv whose quoting the shell already removed.
-  const command = args.length === 1 ? args[0] : args.map(quote).join(" ");
-  if (!command.trim()) throw invalid;
-  return { op, command, minutes, cwd, env };
+  // Several arguments have lost their quoting, and may hold expanded secrets
+  // that the job list and transcript would then show.
+  if (args.length > 1) throw new Error("Pass COMMAND as one single-quoted argument.");
+  if (!args[0]?.trim()) throw invalid;
+  return { op, command: args[0], minutes, cwd, env };
 }
 
 /** A private directory with the CLI, its socket and the job logs. */

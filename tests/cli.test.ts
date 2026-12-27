@@ -8,10 +8,10 @@ import { openCli, parse, sessionDir, type Command } from "../src/cli.ts";
 
 const run = (...argv: string[]) => parse({ argv, cwd: "/", env: {} });
 
-test("run takes shell source or an argv, and an optional time limit", () => {
+test("run takes one shell string and an optional time limit", () => {
   assert.deepEqual(run("run", "a && b | c"), { op: "run", command: "a && b | c", minutes: undefined, cwd: "/", env: {} });
-  assert.partialDeepStrictEqual(run("run", "--timeout", "90", "npm", "test", "--", "it's here", ""),
-    { command: "npm test -- 'it'\\''s here' ''", minutes: 90 });
+  assert.partialDeepStrictEqual(run("run", "--timeout", "90", "npm test"), { command: "npm test", minutes: 90 });
+  assert.throws(() => run("run", "curl", "--token", "secret"), { message: "Pass COMMAND as one single-quoted argument." });
   assert.partialDeepStrictEqual(run("run", "--", "-x"), { command: "-x" });
   assert.deepEqual(run("cancel", "#12"), { op: "cancel", id: 12 });
   for (const argv of [[], ["run"], ["run", " "], ["run", "--timeout", "x", "a"], ["run", "--bad", "a"], ["cancel"], ["cancel", "0"], ["wait"]]) {

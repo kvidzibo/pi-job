@@ -23,7 +23,7 @@ export interface Job {
   stop?: Stop;
 }
 
-interface Running { job: Job; pid: number; timer: NodeJS.Timeout; done: Promise<void>; stopped?: Promise<void> }
+interface Running { job: Job; pid: number; done: Promise<void>; stopped?: Promise<void> }
 
 // Node replaces delays above the signed 32-bit timer limit with 1 ms.
 export const maxMinutes = Math.floor(0x7fffffff / 60_000);
@@ -53,6 +53,7 @@ export function tail(file: string, count: number, bytes = 65536) {
     const start = Math.max(0, size - bytes);
     const buffer = Buffer.alloc(size - start);
     const lines = buffer.toString("utf8", 0, readSync(fd, buffer, 0, buffer.length, start)).split("\n");
+    while (lines.length > 1 && !lines.at(-1)?.trim()) lines.pop();
     if (start && lines.length > 1) lines.shift(); // Probably cut mid-line.
     const clean = lines.map(line => {
       // A progress bar redraws its line. Keep only the final state.
@@ -60,8 +61,7 @@ export function tail(file: string, count: number, bytes = 65536) {
       const text = shown.replace(/\t/g, "    ").replace(/\p{Cc}/gu, "").trimEnd();
       return text.length > 300 ? text.slice(0, 300) + "…" : text;
     });
-    while (clean.length && !clean.at(-1)) clean.pop();
-    return clean.slice(-count);
+    return clean.length === 1 && !clean[0] ? [] : clean.slice(-count);
   } catch {
     return [];
   } finally {
@@ -69,15 +69,15 @@ export function tail(file: string, count: number, bytes = 65536) {
   }
 }
 
-// A job leads its own session. Its children may start further process groups,
-// so follow the tree. A group can only be joined from within its session.
+// A job leads its own session, but its children may start further groups and
+// sessions. Follow the tree, plus the session where `ps` can show it: that also
+// finds children whose parent died.
 function addGroups(groups: Set<number>, root: number) {
-  const { stdout } = spawnSync("ps", ["-A", "-o", "pid=,ppid=,pgid="], { encoding: "utf8", timeout: 2000 });
+  const { stdout } = spawnSync("ps", ["-A", "-o", "pid=,ppid=,pgid=" + (process.platform === "linux" ? ",sid=" : "")], { encoding: "utf8", timeout: 2000 });
   const rows = (stdout ?? "").trim().split("\n").map(line => line.trim().split(/\s+/).map(Number));
   const tree = new Set([root]);
   for (const parent of tree) for (const [pid, ppid] of rows) if (ppid === parent) tree.add(pid);
-  // Processes whose parent died stay in a group we have already seen.
-  for (const [pid, , group] of rows) if (group > 1 && (tree.has(pid) || groups.has(group))) groups.add(group);
+  for (const [pid, , group, session] of rows) if (group > 1 && (tree.has(pid) || session === root)) groups.add(group);
   return groups;
 }
 
@@ -143,11 +143,11 @@ export class Jobs {
       const job: Job = { id, command, log, minutes, startedAt: performance.now() };
       const timer = setTimeout(() => { void this.stop(id, "limit"); }, minutes * 60_000);
       timer.unref();
-      const entry: Running = { job, pid: child.pid!, timer, done: exited.then(async ([code, signal]) => {
+      const entry: Running = { job, pid: child.pid!, done: exited.then(async ([code, signal]) => {
         clearTimeout(timer);
-        // Helpers can outlive the shell. Report only once they are gone too.
-        await entry.stopped;
         Object.assign(job, { code, signal, endedAt: performance.now() });
+        // Helpers can outlive the shell. Nothing would limit or stop them later.
+        await (entry.stopped ??= terminate(entry.pid, this.#grace));
         this.#running.delete(id);
         if (job.stop !== "agent") this.unseen.push(job);
         this.onChange();
@@ -164,7 +164,7 @@ export class Jobs {
   async stop(id: number, by: Stop) {
     const entry = this.#running.get(id);
     if (!entry) throw new Error(`No running job #${id}.`);
-    entry.job.stop ??= by;
+    if (entry.job.endedAt === undefined) entry.job.stop ??= by;
     entry.stopped ??= terminate(entry.pid, this.#grace);
     await entry.done;
     return entry.job;

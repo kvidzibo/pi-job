@@ -25,8 +25,9 @@ pi-job cancel ID
 
 `pi-job` stands for a private script created for each session, so nothing is
 added to your PATH. `run` returns a job ID and log path immediately. The command
-keeps the directory and environment it was started from. Pass it as one quoted
-shell string to use pipes, `&&` or variables.
+keeps the directory and environment it was started from. Pass it as one
+single-quoted argument: the job's own shell handles pipes, `&&` and variables.
+Whatever is still running in the background when the command exits is stopped.
 
 When a job ends, the agent gets its exit status, duration, log path and last log
 lines. An idle agent starts a new turn. A busy one sees the result after its

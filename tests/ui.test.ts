@@ -41,5 +41,13 @@ test("card rows fit, and each button matches its hit box", () => {
     const labels = hits.map(({ id, y, x, end }) => [id, stripTerminalSequences(lines[y]).slice(x, end)]);
     assert.deepEqual(labels, [[undefined, "Esc  close"], [1, "[ Cancel ]"], [2, "[ Confirm cancel ]"]]);
   }
-  assert.match(renderCard(theme, 80, 8, jobs).lines.at(-1)!, /… 2 more/);
+  const many = Array.from({ length: 12 }, (_, i) => job(i + 1, 1));
+  for (const [count, height] of [[2, 12], [3, 12], [6, 12], [10, 12]]) {
+    const { lines, hits } = renderCard(theme, 80, height, many.slice(0, count));
+    assert.ok(lines.length <= height, `${count} jobs take ${lines.length} rows`);
+    assert.equal(hits.length, count + 1, "every job can be cancelled");
+  }
+  const { lines } = renderCard(theme, 80, 12, many);
+  assert.equal(lines.length, 12);
+  assert.match(lines.at(-1)!, /Also running: #10 #11 #12/);
 });

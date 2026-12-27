@@ -22,17 +22,21 @@ export function renderCard(theme: ExtensionUIContext["theme"], width: number, he
   const dot = theme.fg("dim", "  ·  ");
   row(theme.bold("Jobs") + theme.fg("accent", "  " + jobs.length), theme.fg("muted", "Esc  close"));
   rule();
+  // Drop detail rather than jobs when space runs out.
+  const room = Math.floor((height - 2) / jobs.length);
+  const count = Math.max(0, Math.min(3, room - 4));
   for (const [i, job] of jobs.entries()) {
-    const output = tail(job.log, jobs.length > 2 ? 1 : 3, 8192);
-    if (i && lines.length + output.length + 5 > height) {
-      row(theme.fg("muted", `… ${jobs.length - i} more`));
+    if (room < 1 && lines.length === height - 1 && i < jobs.length - 1) {
+      row(theme.fg("muted", "Also running: " + jobs.slice(i).map(({ id }) => "#" + id).join(" ")));
       break;
     }
     const button = job.stop ? "" : theme.fg("error", confirming === job.id ? "[ Confirm cancel ]" : "[ Cancel ]");
     row(theme.bold("#" + job.id) + "  " + (job.stop ? theme.fg("warning", "● stopping") : theme.fg("accent", "● running")) + dot +
       theme.fg("text", clock(elapsed(job))) + dot + theme.fg("muted", `limit ${job.minutes}m`), button, job.id);
+    if (room < 2) continue;
     row("    " + theme.fg("text", "$ " + job.command.replace(/\s+/g, " ")));
-    for (const line of output) row(theme.fg("dim", "    │ ") + theme.fg("muted", line));
+    if (room < 4) continue;
+    for (const line of count ? tail(job.log, count, 8192) : []) row(theme.fg("dim", "    │ ") + theme.fg("muted", line));
     row(theme.fg("dim", "    " + job.log));
     rule();
   }
