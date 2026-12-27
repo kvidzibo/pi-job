@@ -4,7 +4,7 @@ import test from "node:test";
 import { FooterComponent, type ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { Container, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { card, renderCard, statusMark } from "../src/card.ts";
-import { footer, span, upload } from "../src/footer.ts";
+import { footer, upload } from "../src/footer.ts";
 import type { Job, Jobs } from "../src/jobs.ts";
 
 const theme = { fg: (_: string, text: string) => text, bold: (text: string) => text, getFgAnsi: () => "" } as unknown as ExtensionUIContext["theme"];
@@ -16,14 +16,13 @@ test("the footer shows the count and longest time, and disappears without jobs",
   const jobs = { running: [] as Job[] };
   const bar = footer({ theme, setStatus: (_: string, text?: string) => shown.push(text), setWidget() {} } as unknown as ExtensionUIContext, jobs as unknown as Jobs);
   bar.paint(true);
-  jobs.running = [job(1, 13 * 60)];
+  jobs.running = [job(1, 784)];
   bar.paint(true);
   jobs.running.push(job(2, 3840));
   bar.paint(true);
   bar.paint(false);
   bar.clear();
-  assert.deepEqual(shown.map(text => text?.replaceAll("\u2063", "")), ["◷ 1 job · 13m", "◷ 2 jobs · 1h 04m", undefined]);
-  assert.equal(span(59_999), "59s");
+  assert.deepEqual(shown.map(text => text?.replaceAll("\u2063", "")), ["◷ 1 job 13:04", "◷ 2 jobs 1:04:00", undefined]);
 });
 
 test("the clock icon is a complete tinted two-cell image", () => {

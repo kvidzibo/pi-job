@@ -50,9 +50,12 @@ Logs stay in the system's temporary directory. Jobs run with your permissions.
 
 ## Bottom bar
 
-`◷ 2 jobs · 13m` shows how many jobs are running and the longest running time.
+`◷ 2 jobs 13:04` shows how many jobs are running and the longest running time.
+It is hidden when nothing runs.
 In Pi's fullscreen mode, click it to list the jobs with their latest log lines
 and cancel one. `/pi-job list` and `/pi-job cancel ID` do the same from the keyboard.
+
+![Bottom bar with one job, several jobs, a job over an hour and the text icon](docs/bottom-bar.svg)
 
 ## Settings
 

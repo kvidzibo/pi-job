@@ -3,7 +3,7 @@ import { deleteKittyImage, getCapabilities } from "@earendil-works/pi-tui";
 import { randomInt } from "node:crypto";
 import { deflateSync, gunzipSync } from "node:zlib";
 import { statusMark } from "./card.ts";
-import { elapsed, type Jobs } from "./jobs.ts";
+import { clock, elapsed, type Jobs } from "./jobs.ts";
 
 // A 36 px alpha mask of a clock, two cells wide.
 const mask = "H4sIAAAAAAACA5WUvUtCURTADzzxLdUQ5FxT77W45QdFBaEStCUkgkZqrlZzVP+Bb0ktqQya25oaUxdHTV2aXhBBW6BgcDvnvqfe93wOneWejx/33HvPORfg3zKrbGwoM9PjrjVNZ1y+HnZlRyLzwQTR09IEEnxjNmkFbMhBn/vb2nE8fqx1uNFPWpBL8g2KytBWSgPyXIi7kOPVILxeg6qSb7xTkBLdGjfJMZbjinxH6YZnklpoVUyjzljdVG/ogC5Dz1Ci4Xs0GGuYqlzDQMpQ8V0GyzDJgIoH192k7SBdACcGShgKk1JERXFmVAxdkYKp2uDMQBeTUaWRzU9j8hj0ACzjcjKNyWLQB7CFy76FGWijBtrDYAhgE5fYmHmiErxHrAzlOh0zSw1e80ePmGsOF02or3TyQ9D3OhmacWa6e8fSKIvPBL0Id7e9IZfYJ2Nl8Q0jqJRsbTl/djZjVj5EtptqqjiNwcrvsKaQRrrqMCtyfdQbIDWFHhOkLPQYBKhX7207yRV09vwjO0mXrakiolIilhA8F3x2SiNKveazc27ZOWnMYDefjUaP8l1u9BK2AwZa9llu+iZuIaV0y59wKDk9mTtcML8O/Srknv4Hefzb26sL///b4A8cwZ7/EAUAAA==";
@@ -25,12 +25,6 @@ export function upload(id: number, rgb: number[]) {
     rgba[i * 4 + 3] = a;
   });
   return `\x1b_Ga=T,U=1,q=2,i=${id},f=32,s=36,v=36,o=z,c=2,r=1;${deflateSync(rgba).toString("base64")}\x1b\\`;
-}
-
-export function span(ms: number) {
-  const seconds = Math.floor(ms / 1000), minutes = Math.floor(seconds / 60);
-  if (!minutes) return seconds + "s";
-  return minutes < 60 ? minutes + "m" : `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
 export function footer(ui: ExtensionUIContext, jobs: Jobs) {
@@ -70,7 +64,7 @@ export function footer(ui: ExtensionUIContext, jobs: Jobs) {
       timer = setInterval(() => paint(show), 1000).unref();
       const { theme } = ui;
       next = statusMark + icon() + " " + theme.fg("text", `${running.length} job${running.length > 1 ? "s" : ""}`) +
-        theme.fg("dim", " · ") + theme.fg("muted", span(Math.max(...running.map(elapsed)))) + statusMark;
+        " " + theme.fg("muted", clock(Math.max(...running.map(elapsed)))) + statusMark;
     }
     if (next === status) return;
     status = next;
