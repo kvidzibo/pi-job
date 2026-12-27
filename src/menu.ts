@@ -12,8 +12,10 @@ export function menu(ui: ExtensionUIContext, settings: Settings, change: (patch:
     const list = new SettingsList([
       { id: "timeoutMinutes", label: "Time limit (minutes)", currentValue: String(settings.timeoutMinutes),
         values: ["15", "30", "60", "120", "240", "480"], description: "Used when a job sets no limit of its own." },
+      { id: "quietMinutes", label: "Silence reminder (minutes)", currentValue: String(settings.quietMinutes || "Off"),
+        values: ["Off", "5", "10", "15", "30", "60"], description: "Wake the agent once after this long without new output. The job keeps running." },
       { id: "logLines", label: "Log lines on wake", currentValue: String(settings.logLines),
-        values: ["10", "20", "50", "100"], description: "How much of the log the agent sees when a job ends." },
+        values: ["10", "20", "50", "100"], description: "How much of the log the agent sees in reminders and results." },
       { id: "jobList", label: "Job list", currentValue: names[settings.jobList], values: views.map(view => names[view]),
         description: "Mixed: details for running jobs, one line for finished ones. Compact: one line per job, click for its log. Detailed: details for every job." },
       { id: "bottomBar", label: "Bottom bar", currentValue: "Customize", description: "Choose what the footer shows, and in which order.",
@@ -23,7 +25,7 @@ export function menu(ui: ExtensionUIContext, settings: Settings, change: (patch:
           close();
         }) },
     ], 10, getSettingsListTheme(), (id, value) => change(id === "jobList"
-      ? { jobList: views.find(view => names[view] === value) } : { [id]: Number(value) }), () => done());
+      ? { jobList: views.find(view => names[view] === value) } : { [id]: value === "Off" ? 0 : Number(value) }), () => done());
     const box = new Container();
     const rule = () => new DynamicBorder(text => theme.fg("border", text));
     box.addChild(rule());

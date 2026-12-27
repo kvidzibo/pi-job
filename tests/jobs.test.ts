@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { clock, Jobs, outcome, tail, trackFinished, type Job } from "../src/jobs.ts";
+import { clock, Jobs, nextReminder, outcome, tail, trackFinished, type Job } from "../src/jobs.ts";
 import { report } from "../src/message.ts";
 
 function setup(t: TestContext, grace?: number) {
@@ -128,6 +128,31 @@ test("closing stops every job without reporting it", async t => {
   await start("sleep 60");
   await jobs.close();
   assert.deepEqual([jobs.running, jobs.unseen], [[], []]);
+});
+
+test("each new write resets silence, including partial lines, without changing the time limit", t => {
+  const { dir } = setup(t);
+  const log = join(dir, "1.log");
+  const job: Job = { id: 1, command: "make", log, minutes: 30, startedAt: performance.now() - 20 * 60_000 };
+  const check = (minutes = 5) => nextReminder([job], minutes);
+  const write = (minutesAgo: number) => {
+    writeFileSync(log, "progress");
+    const time = (Date.now() - minutesAgo * 60_000) / 1000;
+    utimesSync(log, time, time);
+  };
+  assert.equal(check(), undefined, "missing log");
+  write(8);
+  assert.equal(check(0), undefined, "disabled");
+  assert.equal(check(10), undefined, "recent output");
+  assert.equal(check()?.job, job);
+  assert.equal(check(), undefined, "already reminded");
+  write(1);
+  assert.equal(check(), undefined);
+  write(6);
+  assert.equal(check()?.job, job);
+  write(7);
+  assert.equal(nextReminder([{ ...job, stop: "user" }, { ...job, endedAt: performance.now() },
+    { ...job, minutes: 20 }], 5), undefined, "stopping, ended or at the hard limit");
 });
 
 test("the tail is clean, bounded and cannot leave its boundary in the report", t => {

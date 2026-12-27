@@ -107,6 +107,61 @@ test("an agent can end its turn with a job running, then gets woken once", { tim
   assert.deepEqual(s.errors, []);
 });
 
+function advanceQuietTime(t: TestContext) {
+  const now = performance.now.bind(performance);
+  const date = Date.now;
+  let offset = 0;
+  t.mock.method(performance, "now", () => now() + offset);
+  t.mock.method(Date, "now", () => date() + offset);
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  return (minutes: number) => {
+    offset += minutes * 60_000;
+    t.mock.timers.tick(minutes * 60_000);
+  };
+}
+
+test("a quiet job wakes an idle agent once across reload and still reports completion", { timeout: 20000 }, async t => {
+  const s = await setup(t);
+  const advance = advanceQuietTime(t);
+  await s.run("echo building >&2; touch ready; until [ -e go ]; do sleep 0.05; done; echo done");
+  await until(() => existsSync(join(s.dir, "ready")));
+  advance(9);
+  assert.deepEqual(s.results(), []);
+  advance(2);
+  await until(() => s.requests.length === 1);
+  await s.session.waitForIdle();
+  assert.match(s.requests[0], /job #1 has been running for .*no new output for 11:0\d.*building/);
+  assert.equal(s.busy(), true);
+  await s.session.reload();
+  s.connect();
+  advance(12);
+  assert.equal(s.requests.length, 1);
+  await writeFile(join(s.dir, "go"), "");
+  await until(() => s.requests.length === 2);
+  await s.session.waitForIdle();
+  assert.match(s.results()[1], /job #1 ended: exit 0[^]*done/);
+  assert.equal(s.busy(), false);
+  advance(12);
+  assert.equal(s.requests.length, 2);
+  assert.deepEqual(s.errors, []);
+});
+
+test("a busy agent gets a quiet reminder at the next turn boundary", { timeout: 20000 }, async t => {
+  const s = await setup(t);
+  const advance = advanceQuietTime(t);
+  await s.run("sleep 60");
+  s.script(async () => {
+    advance(11);
+    assert.equal(s.session.agent.hasQueuedMessages(), false);
+    return [{ type: "text", text: "waiting" }];
+  }, say("checked"));
+  await s.session.prompt("go");
+  await s.session.waitForIdle();
+  assert.equal(s.requests.length, 2);
+  assert.match(s.requests[1], /job #1 has been running.*No output/);
+  assert.deepEqual(s.errors, []);
+});
+
 test("a busy agent gets every result after its current tool calls", { timeout: 20000 }, async t => {
   const s = await setup(t);
   s.script(bash(`node '${s.cli}' run 'echo one'; node '${s.cli}' run 'echo two'; sleep 0.6`), say("saw it"));

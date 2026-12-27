@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { once } from "node:events";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -17,6 +17,7 @@ export interface Job {
   log: string;
   minutes: number;
   startedAt: number;
+  remindedMtime?: number;
   endedAt?: number;
   code?: number | null;
   signal?: string | null;
@@ -49,6 +50,27 @@ export function result({ stop, code }: Job) {
 
 export function elapsed(job: Job) {
   return (job.endedAt ?? performance.now()) - job.startedAt;
+}
+
+// The log is created at launch and receives both stdout and stderr. Keep the
+// last reported write on the job so a reload can't repeat a reminder.
+export function nextReminder(jobs: Job[], minutes: number) {
+  if (!minutes) return;
+  const threshold = minutes * 60_000;
+  for (const job of jobs) {
+    const age = elapsed(job);
+    if (job.stop || job.endedAt !== undefined || age < threshold || age >= job.minutes * 60_000) continue;
+    let mtime;
+    try {
+      mtime = statSync(job.log).mtimeMs;
+    } catch {
+      continue;
+    }
+    const quiet = Math.min(age, Date.now() - mtime);
+    if (quiet < threshold || job.remindedMtime === mtime) continue;
+    job.remindedMtime = mtime;
+    return { job, quiet };
+  }
 }
 
 export function clock(ms: number) {
