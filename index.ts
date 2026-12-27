@@ -5,7 +5,7 @@ import { card } from "./src/card.ts";
 import { openCli, sessionDir, usage, type Command } from "./src/cli.ts";
 import { defaults, loadSettings, saveSettings, type Settings } from "./src/config.ts";
 import { footer } from "./src/footer.ts";
-import { Jobs, clock, elapsed, outcome, trackFinished, type Job } from "./src/jobs.ts";
+import { Jobs, clock, elapsed, nextReminder, outcome, trackFinished, type Job } from "./src/jobs.ts";
 import { menu } from "./src/menu.ts";
 import { renderReport, report } from "./src/message.ts";
 
@@ -60,6 +60,29 @@ export default function piJob(pi: ExtensionAPI) {
   // Send one report at a time. `queued` means it waits in Pi's queue, which Esc clears.
   let sent: { job: Job; queued: boolean } | undefined;
   let retry: NodeJS.Timeout | undefined;
+  let monitor: NodeJS.Timeout | undefined;
+
+  function send(job: Job, triggerTurn: boolean, quiet?: number) {
+    if (!session) return;
+    pi.sendMessage({ customType: type, display: true, ...report(job, session.settings.logLines, quiet) },
+      { triggerTurn, deliverAs: "steer" });
+  }
+
+  function remind() {
+    if (!monitor || !session || sent) return;
+    const { jobs, settings } = session;
+    const due = nextReminder(jobs.running, settings.quietMinutes);
+    if (due) send(due.job, true, due.quiet);
+  }
+
+  function updateMonitor() {
+    if (session?.settings.quietMinutes && session.jobs.running.length) {
+      monitor ??= setInterval(() => { if (ctx?.isIdle()) remind(); }, 10_000).unref();
+    } else {
+      clearInterval(monitor);
+      monitor = undefined;
+    }
+  }
 
   function deliver() {
     clearTimeout(retry);
@@ -72,12 +95,12 @@ export default function piJob(pi: ExtensionAPI) {
       return;
     }
     sent = { job, queued: !idle };
-    pi.sendMessage({ customType: type, display: true, ...report(job, session.settings.logLines) },
-      { triggerTurn: true, deliverAs: "steer" });
+    send(job, true);
   }
 
   function changed() {
     bar?.paint();
+    updateMonitor();
     deliver();
   }
 
@@ -95,7 +118,7 @@ export default function piJob(pi: ExtensionAPI) {
   // Let Pi Context list and preview what this extension adds.
   const path = fileURLToPath(import.meta.url);
   pi.events.on("context:sources-v1", data => (data as { reply(value: object): void }).reply({
-    id: type, name: type, path, messages: { [type]: "Job result" }, sections: session ? { [section]: "CLI instructions" } : {},
+    id: type, name: type, path, messages: { [type]: "Job update" }, sections: session ? { [section]: "CLI instructions" } : {},
   }));
   pi.events.on("system-prompt:preview-v1", data => {
     const { selectedTools, reply } = data as { selectedTools: readonly string[]; reply(value: object): void };
@@ -146,6 +169,7 @@ export default function piJob(pi: ExtensionAPI) {
   pi.on("session_shutdown", async ({ reason }, current) => {
     const closing = session;
     session = undefined;
+    updateMonitor();
     clearTimeout(retry);
     bar?.clear();
     list?.clear();
@@ -171,6 +195,10 @@ export default function piJob(pi: ExtensionAPI) {
     else options.sections[section] = content;
   });
   pi.on("agent_start", () => { running = true; });
+  // While busy, check after the tools finish rather than queue a warning
+  // that may be stale by the time the agent sees it.
+  pi.on("turn_end", ({ outcome }) => { if (outcome === "completed") remind(); });
+
   function seen() {
     if (session && sent) session.jobs.unseen.splice(session.jobs.unseen.indexOf(sent.job), 1);
     sent = undefined;
@@ -178,15 +206,14 @@ export default function piJob(pi: ExtensionAPI) {
     retry = setTimeout(deliver).unref();
   }
   pi.on("message_start", ({ message }) => {
-    if (sent && message.role === "custom" && message.customType === type &&
-        (message.details as { id?: number }).id === sent.job.id) seen();
+    if (!sent || message.role !== "custom" || message.customType !== type) return;
+    const details = message.details as { id?: number; running?: boolean };
+    if (!details.running && details.id === sent.job.id) seen();
   });
   pi.on("agent_settled", ({ aborted }) => {
     running = false;
     if (!session || !sent?.queued) return;
-    const { jobs: { unseen }, settings } = session;
-    const send = (job: Job, triggerTurn: boolean) => pi.sendMessage(
-      { customType: type, display: true, ...report(job, settings.logLines) }, { triggerTurn, deliverAs: "steer" });
+    const { unseen } = session.jobs;
     if (aborted) {
       // Esc cleared the queue. Record finished jobs without restarting the agent.
       for (const job of unseen.splice(0)) send(job, false);
@@ -211,6 +238,7 @@ export default function piJob(pi: ExtensionAPI) {
       await menu(ui, session.settings, patch => {
         if (!session) return;
         session.settings = { ...session.settings, ...patch };
+        if (patch.quietMinutes !== undefined) updateMonitor();
         saving = saving.then(() => saveSettings(patch)).catch(error => ui.notify("Pi Job: " + error.message, "error"));
       }, layout => bar?.setLayout(layout));
       await saving;
