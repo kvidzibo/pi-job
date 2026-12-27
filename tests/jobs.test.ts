@@ -66,11 +66,29 @@ test("cancelling stops stubborn children in other process groups", async t => {
 test("helpers left behind by the shell are stopped before the job is reported", async t => {
   const { dir, jobs, start } = setup(t, 200);
   // One in the shell's group, one stubborn helper in its own.
-  const job = await start("sleep 60 & echo $! > a; set -m; (trap '' TERM; echo $BASHPID > b; while :; do sleep 0.05; done) & sleep 0.2; exit 0");
+  const job = await start("sleep 60 & echo $! > a; set -m; (trap '' TERM; echo $BASHPID > b; for i in {1..100}; do sleep 0.05; done) & sleep 0.2; exit 0");
   await until(() => jobs.unseen.length);
   const helpers = ["a", "b"].map(name => Number(readFileSync(join(dir, name), "utf8")));
   assert.deepEqual(helpers.map(alive), [false, process.platform !== "linux"]);
   assert.equal(outcome(job), "exit 0");
+});
+
+test("cancelling during cleanup doesn't replace the real outcome", async t => {
+  const { jobs, start } = setup(t, 300);
+  const job = await start("(trap '' TERM; for i in {1..100}; do sleep 0.05; done) & sleep 0.2; exit 3");
+  await until(() => job.endedAt !== undefined);
+  assert.equal((await jobs.stop(job.id, "agent")).stop, undefined);
+  assert.equal(outcome(job), "exit 3");
+  assert.deepEqual(jobs.unseen, [job]);
+});
+
+test("expanded secrets run but aren't shown", async t => {
+  const { dir, jobs } = setup(t);
+  const env = { ...process.env, API_TOKEN: "s3cret$&value", SHORT_KEY: "a" };
+  const job = await jobs.start({ command: "echo 's3cret$&value' | wc -c", cwd: dir, env, minutes: 1 });
+  assert.equal(job.command, "echo '$API_TOKEN' | wc -c");
+  await until(() => jobs.unseen.length);
+  assert.equal(tail(job.log, 1)[0].trim(), "14");
 });
 
 test("the time limit and a user's cancellation both reach the agent", async t => {

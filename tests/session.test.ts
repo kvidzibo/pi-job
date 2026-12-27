@@ -178,7 +178,8 @@ test("a reload that removes the extension stops its jobs", { timeout: 20000 }, a
   t.mock.timers.enable({ apis: ["setTimeout"] });
   await s.session.extensionRunner.emit({ type: "session_shutdown", reason: "reload" });
   assert.ok(existsSync(s.cli));
-  t.mock.timers.tick(30_000);
+  await assert.rejects(s.run("true"), /Pi is reloading/);
+  t.mock.timers.tick(300_000);
   t.mock.timers.reset();
   assert.equal(existsSync(s.cli), false);
   await s.session.extensionRunner.emit({ type: "session_start", reason: "reload" });

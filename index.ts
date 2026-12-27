@@ -5,7 +5,7 @@ import { card } from "./src/card.ts";
 import { openCli, sessionDir, usage, type Command } from "./src/cli.ts";
 import { defaults, loadSettings, saveSettings, type Settings } from "./src/config.ts";
 import { footer } from "./src/footer.ts";
-import { Jobs, clock, elapsed, type Job } from "./src/jobs.ts";
+import { Jobs, clock, elapsed, outcome, type Job } from "./src/jobs.ts";
 import { menu } from "./src/menu.ts";
 import { renderReport, report } from "./src/message.ts";
 
@@ -36,8 +36,10 @@ async function open(): Promise<Session> {
   session.cli = await openCli(dir, async (command: Command) => {
     if (command.op === "cancel") {
       const job = await jobs.stop(command.id, "agent");
+      if (job.stop !== "agent") return `Job #${job.id} had already ended: ${outcome(job)}. Its result follows.`;
       return `Cancelled job #${job.id} after ${clock(elapsed(job))}. Log: ${job.log}`;
     }
+    if (session.unclaimed) throw new Error("Pi is reloading. Try again.");
     const { minutes = session.settings.timeoutMinutes } = command;
     const job = await jobs.start({ ...command, minutes });
     return `Job #${job.id} started. Time limit: ${minutes} min.\nLog: ${job.log}\nYou will be woken when it ends. Don't poll.`;
@@ -114,7 +116,10 @@ export default function piJob(pi: ExtensionAPI) {
     const host = current.sessionManager as Host;
     if (!session) {
       session = reason === "reload" ? host[handoff] : undefined;
-      clearTimeout(session?.unclaimed);
+      if (session) {
+        clearTimeout(session.unclaimed);
+        session.unclaimed = undefined;
+      }
       delete host[handoff];
       session ??= await open();
       session.jobs.onChange = changed;
@@ -148,7 +153,7 @@ export default function piJob(pi: ExtensionAPI) {
       closing.unclaimed = setTimeout(() => {
         delete host[handoff];
         void close(closing);
-      }, 30_000).unref();
+      }, 300_000).unref();
       return;
     }
     await close(closing);

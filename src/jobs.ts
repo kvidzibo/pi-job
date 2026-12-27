@@ -25,12 +25,21 @@ export interface Job {
 
 interface Running { job: Job; pid: number; done: Promise<void>; stopped?: Promise<void> }
 
+// The caller's shell may have expanded a secret into the command, which the
+// transcript would then show.
+function redact(command: string, env: NodeJS.ProcessEnv = {}) {
+  for (const [name, value] of Object.entries(env)) {
+    if (value && value.length >= 8 && /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|KEY/i.test(name)) command = command.replaceAll(value, () => "$" + name);
+  }
+  return command;
+}
+
 // Node replaces delays above the signed 32-bit timer limit with 1 ms.
 export const maxMinutes = Math.floor(0x7fffffff / 60_000);
 
 export function outcome({ stop, code, signal, minutes }: Job) {
   if (stop === "limit") return `stopped at the ${minutes} min time limit`;
-  if (stop) return stop === "user" ? "cancelled by the user" : "cancelled";
+  if (stop) return "cancelled by the user";
   return signal ? `killed by ${signal}` : `exit ${code}`;
 }
 
@@ -71,7 +80,7 @@ export function tail(file: string, count: number, bytes = 65536) {
 
 // A job leads its own session, but its children may start further groups and
 // sessions. Follow the tree, plus the session where `ps` can show it: that also
-// finds children whose parent died.
+// finds children whose parent died. A daemon that left both is on its own.
 function addGroups(groups: Set<number>, root: number) {
   const { stdout } = spawnSync("ps", ["-A", "-o", "pid=,ppid=,pgid=" + (process.platform === "linux" ? ",sid=" : "")], { encoding: "utf8", timeout: 2000 });
   const rows = (stdout ?? "").trim().split("\n").map(line => line.trim().split(/\s+/).map(Number));
@@ -140,7 +149,7 @@ export class Jobs {
       child = spawn(shell, [...args, command], { cwd, env, detached: true, stdio: ["ignore", fd, fd] });
       const exited = once(child, "exit").catch(() => []);
       await once(child, "spawn");
-      const job: Job = { id, command, log, minutes, startedAt: performance.now() };
+      const job: Job = { id, command: redact(command, env), log, minutes, startedAt: performance.now() };
       const timer = setTimeout(() => { void this.stop(id, "limit"); }, minutes * 60_000);
       timer.unref();
       const entry: Running = { job, pid: child.pid!, done: exited.then(async ([code, signal]) => {

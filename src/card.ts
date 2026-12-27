@@ -30,8 +30,8 @@ export function renderCard(theme: ExtensionUIContext["theme"], width: number, he
       row(theme.fg("muted", "Also running: " + jobs.slice(i).map(({ id }) => "#" + id).join(" ")));
       break;
     }
-    const button = job.stop ? "" : theme.fg("error", confirming === job.id ? "[ Confirm cancel ]" : "[ Cancel ]");
-    row(theme.bold("#" + job.id) + "  " + (job.stop ? theme.fg("warning", "● stopping") : theme.fg("accent", "● running")) + dot +
+    const button = job.stop || job.endedAt !== undefined ? "" : theme.fg("error", confirming === job.id ? "[ Confirm cancel ]" : "[ Cancel ]");
+    row(theme.bold("#" + job.id) + "  " + (button ? theme.fg("accent", "● running") : theme.fg("warning", "● stopping")) + dot +
       theme.fg("text", clock(elapsed(job))) + dot + theme.fg("muted", `limit ${job.minutes}m`), button, job.id);
     if (room < 2) continue;
     row("    " + theme.fg("text", "$ " + job.command.replace(/\s+/g, " ")));

@@ -27,7 +27,12 @@ pi-job cancel ID
 added to your PATH. `run` returns a job ID and log path immediately. The command
 keeps the directory and environment it was started from. Pass it as one
 single-quoted argument: the job's own shell handles pipes, `&&` and variables.
-Whatever is still running in the background when the command exits is stopped.
+Whatever it leaves running in the background is stopped when it exits, except
+daemons that start their own session. On macOS, that also applies to background
+jobs started with `set -m`.
+
+Pi shows the command in the chat. Values of environment variables that look like
+secrets (`*TOKEN*`, `*KEY*` and so on) are replaced with the variable's name.
 
 When a job ends, the agent gets its exit status, duration, log path and last log
 lines. An idle agent starts a new turn. A busy one sees the result after its
