@@ -1,56 +1,61 @@
-import { mkdirSync, readdirSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
+import { connect } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
 const maxAge = 14 * 24 * 3600_000;
 const root = () => join(homedir(), ".local", "state", "pi-job");
+const link = "ipc";
 
-// Marks a folder as in use. It names the process, so a crash can't protect old logs forever.
-const marker = process.pid + ".pid";
+/** Creates a private log folder. A resumed session gets a new one, so earlier log paths stay valid. */
+export function createLogDir(sessionId: string) {
+  mkdirSync(root(), { recursive: true, mode: 0o700 });
+  return mkdtempSync(join(root(), encodeURIComponent(sessionId) + "-"));
+}
 
-function inUse(name: string) {
-  const pid = /^([1-9]\d*)\.pid$/.exec(name)?.[1];
-  if (!pid) return false;
+/** Links the session's socket, which shows other Pi processes that the session is running. */
+export function linkSocket(dir: string, address: string) {
+  symlinkSync(address, join(dir, link));
+}
+
+async function running(dir: string) {
+  let address;
   try {
-    process.kill(Number(pid), 0);
+    address = readlinkSync(join(dir, link));
+  } catch {
+    return false;
+  }
+  const socket = connect(address);
+  try {
+    await once(socket, "connect");
     return true;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
+    // After a crash, nobody listens. Any other failure proves nothing, so keep the logs.
+    return !["ENOENT", "ECONNREFUSED"].includes((error as NodeJS.ErrnoException).code ?? "");
+  } finally {
+    socket.destroy();
   }
 }
 
-/** Opens the session's private log folder. A resumed session gets its earlier one. */
-export function openLogs(sessionId: string) {
-  const dir = join(root(), sessionId);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeFileSync(join(dir, marker), "", { mode: 0o600 });
-  return dir;
-}
-
-export function closeLogs(dir: string) {
-  rmSync(join(dir, marker), { force: true });
+function expired(dir: string) {
   try {
-    rmdirSync(dir);
-  } catch {
-    // Not empty: the transcript refers to its logs.
+    const paths = [dir, ...readdirSync(dir).map(name => join(dir, name))];
+    return paths.every(path => Date.now() - lstatSync(path).mtimeMs > maxAge);
+  } catch (error) {
+    // Another Pi may be deleting the same folder.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
   }
 }
 
-/** Deletes log folders unused for 14 days. Throws the first failure after trying them all. */
-export function deleteOldLogs() {
-  let failure: unknown;
-  for (const entry of readdirSync(root(), { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const dir = join(root(), entry.name);
-    try {
-      const names = readdirSync(dir);
-      if (names.some(inUse)) continue;
-      const newest = Math.max(...[dir, ...names.map(name => join(dir, name))].map(path => statSync(path).mtimeMs));
-      if (Date.now() - newest > maxAge) rmSync(dir, { recursive: true, force: true });
-    } catch (error) {
-      // Another Pi may be deleting the same folder.
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") failure ??= error;
-    }
-  }
-  if (failure) throw failure;
+/** Deletes log folders older than 14 days, except all those of running sessions. */
+export async function deleteOldLogs() {
+  const dirs = readdirSync(root(), { withFileTypes: true }).filter(entry => entry.isDirectory()).map(({ name }) => join(root(), name));
+  const old = dirs.filter(expired);
+  if (!old.length) return;
+  const session = (dir: string) => dir.slice(0, -7); // Without the random suffix.
+  const live = new Set<string>();
+  for (const dir of dirs) if (await running(dir)) live.add(session(dir));
+  for (const dir of old) if (!live.has(session(dir))) rmSync(dir, { recursive: true, force: true });
 }

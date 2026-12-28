@@ -8,7 +8,7 @@ import { cliFile, cliVariable, openCli, sessionDir, usage, type Command } from "
 import { defaults, loadSettings, saveSettings, type Settings } from "./src/config.ts";
 import { footer } from "./src/footer.ts";
 import { Jobs, clock, elapsed, nextReminder, outcome, trackFinished, type Job } from "./src/jobs.ts";
-import { closeLogs, deleteOldLogs, openLogs } from "./src/logs.ts";
+import { createLogDir, deleteOldLogs, linkSocket } from "./src/logs.ts";
 import { menu } from "./src/menu.ts";
 import { renderReport, report } from "./src/message.ts";
 
@@ -28,20 +28,20 @@ interface Session {
   unclaimed?: NodeJS.Timeout;
 }
 
-async function close({ cli, jobs, dir, logs }: Session) {
+async function close({ cli, jobs, dir, logs = dir }: Session) {
   cli.close();
   await jobs.close();
+  if (logs !== dir) rmSync(dir, { recursive: true, force: true });
   // Keep logs that the transcript refers to.
-  if (logs || !jobs.started) rmSync(dir, { recursive: true, force: true });
-  if (logs) closeLogs(logs);
+  if (!jobs.started) rmSync(logs, { recursive: true, force: true });
 }
 
 async function open(sessionId: string): Promise<Session> {
+  const logs = createLogDir(sessionId);
   const dir = sessionDir();
-  const logs = openLogs(sessionId);
   const jobs = new Jobs(logs);
   const session = { jobs, dir, logs, settings: defaults } as Session;
-  session.cli = await openCli(dir, sessionId, async (command: Command) => {
+  const execute = async (command: Command) => {
     if (command.op === "cancel") {
       const job = await jobs.stop(command.id, "agent");
       if (job.stop !== "agent") return `Job #${job.id} had already ended: ${outcome(job)}. Its result follows.`;
@@ -51,7 +51,16 @@ async function open(sessionId: string): Promise<Session> {
     const { minutes = session.settings.timeoutMinutes } = command;
     const job = await jobs.start({ ...command, minutes });
     return `Job #${job.id} started. Time limit: ${minutes} min.\nLog: ${job.log}\nYou will be woken when it ends. Don't poll.`;
-  });
+  };
+  try {
+    session.cli = await openCli(dir, sessionId, execute);
+    linkSocket(logs, join(dir, "ipc"));
+  } catch (error) {
+    session.cli?.close();
+    await jobs.close();
+    for (const path of [dir, logs]) rmSync(path, { recursive: true, force: true });
+    throw error;
+  }
   return session;
 }
 
@@ -166,7 +175,7 @@ export default function piJob(pi: ExtensionAPI) {
       if (!session) {
         session = await open(current.sessionManager.getSessionId());
         try {
-          deleteOldLogs();
+          await deleteOldLogs();
         } catch (error) {
           current.ui.notify("Pi Job couldn't delete old logs: " + (error as Error).message, "warning");
         }

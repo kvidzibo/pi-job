@@ -251,16 +251,17 @@ test("a reload that removes the extension stops its jobs", { timeout: 20000 }, a
   assert.equal(s.busy(), false, "a late instance starts afresh");
 });
 
-test("quitting stops jobs and closes the CLI but keeps the logs for a resumed session", { timeout: 20000 }, async t => {
+test("quitting stops jobs and closes the CLI but keeps the logs", { timeout: 20000 }, async t => {
   const s = await setup(t);
-  await s.run("echo started; sleep 60; touch late");
+  const { stdout } = await s.run("echo started; sleep 60; touch late");
   await sleep(100);
   await s.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
   assert.equal(existsSync(dirname(s.socket)), false);
-  const log = join(s.dir, ".local/state/pi-job", s.session.sessionManager.getSessionId(), "1.log");
-  assert.equal(readFileSync(log, "utf8"), "started\n");
+  const log = /^Log: (.*)$/m.exec(stdout)![1];
+  assert.ok(log.startsWith(join(s.dir, ".local/state/pi-job", s.session.sessionManager.getSessionId())));
   assert.deepEqual(s.results(), []);
   await s.session.extensionRunner.emit({ type: "session_start", reason: "resume" });
-  assert.match((await s.run("true")).stdout, /Job #2 started/);
+  await s.run("echo resumed");
   assert.equal(readFileSync(log, "utf8"), "started\n");
+  assert.deepEqual(s.errors, []);
 });
