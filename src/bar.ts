@@ -36,13 +36,15 @@ const long: Record<BarId, (value: string) => string> = {
   stopped: value => value + " stopped",
 };
 
-export function formatItem({ id, format }: BarItem, value: string) {
+export const gap = "\u00a0\u00a0"; // Pi collapses ASCII spaces in setStatus.
+
+export function formatItem({ id, format }: BarItem, value: string, totalJobs: number) {
   if (format === "off") return "";
   if (format === "long") return long[id](value);
-  return id === "totalTime" ? "Σ " + value : value;
+  return id === "totalTime" ? totalJobs + gap + value : value;
 }
 
 const samples: Record<BarId, string> = {
   indicator: "◷", running: "2", elapsed: "5:20", totalTime: "32:35", completed: "✔ 4", failed: "✘ 1", stopped: "⚠ 1",
 };
-export const example = (item: BarItem) => formatItem(item, samples[item.id]) || "—";
+export const example = (item: BarItem) => formatItem(item, samples[item.id], 6) || "—";

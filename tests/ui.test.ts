@@ -27,7 +27,7 @@ test("the footer shows the longest running time, then the total time, with outco
     jobs as unknown as Jobs, defaultBar);
   const text = () => {
     bar.paint();
-    return shown?.replaceAll("\u2063", "").replaceAll("\u00a0", " ");
+    return shown?.replaceAll(statusMark, "").replaceAll("\u00a0", " ");
   };
   assert.equal(text(), undefined);
   jobs.running = [job(1, 784), job(2, 3840)];
@@ -36,7 +36,7 @@ test("the footer shows the longest running time, then the total time, with outco
   jobs.finished = [ended(2, 3840), ended(3, 5, { code: 1 }), ended(4, 60, { stop: "limit" }), ended(5, 10, { stop: "agent" })];
   assert.equal(text(), "◷ 1  13:04  ✔ 1  ✘ 1  ⚠ 2");
   jobs.running = [];
-  assert.equal(text(), "◷ Σ 1:05:15  ✔ 1  ✘ 1  ⚠ 2");
+  assert.equal(text(), "◷ 4  1:05:15  ✔ 1  ✘ 1  ⚠ 2");
   bar.setLayout([{ id: "failed", format: "long" }, { id: "totalTime", format: "long" }, { id: "completed", format: "off" }]);
   assert.equal(text(), "✘ 1 failed  Total time 1:05:15");
   bar.setLayout(readBar(false));
@@ -102,7 +102,9 @@ test("a long list scrolls to its last job", () => {
 
 test("clicking the footer opens the list, and two clicks cancel a job", t => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
-  const bar = Object.assign(Object.create(FooterComponent.prototype), { render: () => ["~/app", `x ${statusMark}1 job${statusMark} y`] });
+  // Pi Context publishes its own marked status before Pi Job.
+  const row = `\u2063ctx\u2063 ${statusMark}1 job${statusMark} y`;
+  const bar = Object.assign(Object.create(FooterComponent.prototype), { render: () => ["~/app", row] });
   const dock = new Container(), slot = new Container();
   dock.addChild(bar);
   slot.addChild({ onSubmit() {}, render: () => [], invalidate() {} } as never);
@@ -122,10 +124,11 @@ test("clicking the footer opens the list, and two clicks cancel a job", t => {
     click(76, y);
   };
 
-  dock.handleMouse!(at("click", 1, 1)); // Beside our item.
-  dock.handleMouse!(at("click", 3, 0)); // Another footer line.
+  dock.handleMouse!(at("click", 1, 1)); // Pi Context.
   assert.equal(open(), false);
-  dock.handleMouse!(at("click", 3, 1));
+  dock.handleMouse!(at("click", 5, 0)); // Another footer line.
+  assert.equal(open(), false);
+  dock.handleMouse!(at("click", 5, 1));
   assert.equal(open(), true);
   button();
   assert.deepEqual(cancelled, []);

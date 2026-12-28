@@ -3,8 +3,8 @@ import { Container, isKeyRelease, matchesKey, truncateToWidth, visibleWidth, typ
 import type { View } from "./config.ts";
 import { clock, elapsed, outcome, result, tail, type Job, type Jobs } from "./jobs.ts";
 
-// Zero-width delimiter to find our status in the footer. Pi Child uses U+2062.
-export const statusMark = "\u2063";
+// Zero-width delimiter for hit testing. Pi Child uses U+2062 and Pi Context uses U+2063.
+export const statusMark = "\u2064";
 const key = "pi-job-card";
 
 type Hit = { op: "close" | "cancel" | "expand"; id: number; y: number; x: number; end: number };

@@ -1,11 +1,10 @@
 import type { ExtensionUIContext, ThemeColor } from "@earendil-works/pi-coding-agent";
-import { formatItem, type BarId, type BarItem } from "./bar.ts";
+import { formatItem, gap, type BarId, type BarItem } from "./bar.ts";
 import { statusMark } from "./card.ts";
 import { icons } from "./icons.ts";
 import { clock, elapsed, result, type Jobs } from "./jobs.ts";
 
 const key = "pi-job";
-const gap = "\u00a0\u00a0"; // Pi collapses ASCII spaces in setStatus.
 
 export function footer(ui: ExtensionUIContext, jobs: Jobs, layout: BarItem[]) {
   const icon = icons(ui);
@@ -13,6 +12,7 @@ export function footer(ui: ExtensionUIContext, jobs: Jobs, layout: BarItem[]) {
 
   function text() {
     const { running, finished } = jobs;
+    const totalJobs = running.length + finished.length;
     const { theme } = ui;
     function count(id: "completed" | "failed" | "stopped", color: ThemeColor, glyph: string) {
       const total = finished.filter(job => result(job) === id).length;
@@ -28,11 +28,11 @@ export function footer(ui: ExtensionUIContext, jobs: Jobs, layout: BarItem[]) {
       stopped: () => count("stopped", "warning", "⚠"),
     };
     let line = "", previous: BarId | undefined;
-    if (running.length + finished.length) for (const item of layout) {
+    if (totalJobs) for (const item of layout) {
       // Rendering an icon uploads it, so skip hidden ones.
       const value = item.format !== "off" && values[item.id]();
       if (!value) continue;
-      line += (line && (previous === "indicator" ? " " : gap)) + formatItem(item, String(value));
+      line += (line && (previous === "indicator" ? " " : gap)) + formatItem(item, String(value), totalJobs);
       previous = item.id;
     }
     return line ? statusMark + line + statusMark : undefined;
