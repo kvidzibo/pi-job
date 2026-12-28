@@ -80,7 +80,12 @@ export function clock(ms: number) {
   return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
-export function tail(file: string, count: number, bytes = 65536) {
+export function shorten(line: string, limit = 300) {
+  return line.length > limit ? line.slice(0, limit) + "…" : line;
+}
+
+/** The last lines at full length, and whether anything before them was left out. */
+export function readTail(file: string, count: number, bytes = 65536): { lines: string[]; omitted: boolean } {
   let fd: number | undefined;
   try {
     fd = openSync(file, "r");
@@ -93,15 +98,18 @@ export function tail(file: string, count: number, bytes = 65536) {
     const clean = lines.map(line => {
       // A progress bar redraws its line. Keep only the final state.
       const shown = stripTerminalSequences(line).split("\r").findLast(part => part.trim()) ?? "";
-      const text = shown.replace(/\t/g, "    ").replace(/\p{Cc}/gu, "").trimEnd();
-      return text.length > 300 ? text.slice(0, 300) + "…" : text;
+      return shown.replace(/\t/g, "    ").replace(/\p{Cc}/gu, "").trimEnd();
     });
-    return clean.length === 1 && !clean[0] ? [] : clean.slice(-count);
+    return { lines: clean.length === 1 && !clean[0] ? [] : clean.slice(-count), omitted: start > 0 || clean.length > count };
   } catch {
-    return [];
+    return { lines: [], omitted: false };
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
+}
+
+export function tail(file: string, count: number, bytes?: number) {
+  return readTail(file, count, bytes).lines.map(line => shorten(line));
 }
 
 // A job leads its own session, but its children may start further groups and

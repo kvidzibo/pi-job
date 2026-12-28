@@ -9,7 +9,7 @@ export const views = ["mixed", "compact", "detailed"] as const;
 export type View = typeof views[number];
 
 export interface Settings { timeoutMinutes: number; quietMinutes: number; logLines: number; jobList: View; bottomBar: BarItem[] }
-export const defaults: Settings = { timeoutMinutes: 60, quietMinutes: 10, logLines: 20, jobList: "mixed", bottomBar: defaultBar };
+export const defaults: Settings = { timeoutMinutes: 60, quietMinutes: 20, logLines: 20, jobList: "mixed", bottomBar: defaultBar };
 
 const path = () => join(getAgentDir(), "pi-job.json");
 

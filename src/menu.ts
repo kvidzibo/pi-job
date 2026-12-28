@@ -13,7 +13,7 @@ export function menu(ui: ExtensionUIContext, settings: Settings, change: (patch:
       { id: "timeoutMinutes", label: "Time limit (minutes)", currentValue: String(settings.timeoutMinutes),
         values: ["15", "30", "60", "120", "240", "480"], description: "Used when a job sets no limit of its own." },
       { id: "quietMinutes", label: "Silence reminder (minutes)", currentValue: String(settings.quietMinutes || "Off"),
-        values: ["Off", "5", "10", "15", "30", "60"], description: "Wake the agent once after this long without new output. The job keeps running." },
+        values: ["Off", "5", "10", "15", "20", "30", "60"], description: "Wake the agent once after this long without new output. The job keeps running." },
       { id: "logLines", label: "Log lines on wake", currentValue: String(settings.logLines),
         values: ["10", "20", "50", "100"], description: "How much of the log the agent sees in reminders and results." },
       { id: "jobList", label: "Job list", currentValue: names[settings.jobList], values: views.map(view => names[view]),

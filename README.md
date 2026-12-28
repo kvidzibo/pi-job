@@ -35,10 +35,11 @@ Pi shows the command in the chat. Values of environment variables that look like
 secrets (`*TOKEN*`, `*KEY*` and so on) are replaced with the variable's name.
 
 When a job ends, the agent gets its exit status, duration, log path and last log
-lines. An idle agent starts a new turn. A busy one sees the result after its
-current tool calls.
+lines. The last line can have up to 4,000 characters, the others 300. The report
+says when earlier output was left out. An idle agent starts a new turn. A busy
+one sees the result after its current tool calls.
 
-If a job produces no output for **10 minutes**, Pi wakes the agent with the
+If a job produces no output for **20 minutes**, Pi wakes the agent with the
 elapsed time and latest log lines so it can check whether the job is stuck.
 Both stdout and stderr reset the timer. The agent gets only one reminder until
 more output arrives. A reminder doesn't stop the job or change its time limit.
@@ -98,7 +99,7 @@ Choose a view in `/pi-job` → **Job list**:
 | Setting | Default | |
 | --- | --- | --- |
 | `timeoutMinutes` | 60 | Used when a job sets no limit of its own |
-| `quietMinutes` | 10 | Minutes without output before a reminder; 0 disables reminders |
+| `quietMinutes` | 20 | Minutes without output before a reminder; 0 disables reminders |
 | `logLines` | 20 | How much of the log the agent sees in reminders and results |
 | `jobList` | `"mixed"` | `"mixed"`, `"compact"` or `"detailed"` |
 | `bottomBar` | every item `"short"` | Items in order, such as `{ "id": "failed", "format": "long" }` |
