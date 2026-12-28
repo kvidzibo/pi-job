@@ -38,9 +38,8 @@ async function close({ cli, jobs, dir, logs = dir }: Session) {
 
 async function open(sessionId: string): Promise<Session> {
   const logs = createLogDir(sessionId);
-  const dir = sessionDir();
   const jobs = new Jobs(logs);
-  const session = { jobs, dir, logs, settings: defaults } as Session;
+  const session = { jobs, logs, settings: defaults } as Session;
   const execute = async (command: Command) => {
     if (command.op === "cancel") {
       const job = await jobs.stop(command.id, "agent");
@@ -53,12 +52,13 @@ async function open(sessionId: string): Promise<Session> {
     return `Job #${job.id} started. Time limit: ${minutes} min.\nLog: ${job.log}\nYou will be woken when it ends. Don't poll.`;
   };
   try {
-    session.cli = await openCli(dir, sessionId, execute);
-    linkSocket(logs, join(dir, "ipc"));
+    session.dir = sessionDir();
+    session.cli = await openCli(session.dir, sessionId, execute);
+    linkSocket(logs, join(session.dir, "ipc"));
   } catch (error) {
     session.cli?.close();
     await jobs.close();
-    for (const path of [dir, logs]) rmSync(path, { recursive: true, force: true });
+    for (const path of [session.dir, logs]) if (path) rmSync(path, { recursive: true, force: true });
     throw error;
   }
   return session;

@@ -51,11 +51,11 @@ function expired(dir: string) {
 
 /** Deletes log folders older than 14 days, except all those of running sessions. */
 export async function deleteOldLogs() {
-  const dirs = readdirSync(root(), { withFileTypes: true }).filter(entry => entry.isDirectory()).map(({ name }) => join(root(), name));
-  const old = dirs.filter(expired);
-  if (!old.length) return;
+  const list = () => readdirSync(root(), { withFileTypes: true }).filter(entry => entry.isDirectory()).map(({ name }) => join(root(), name));
   const session = (dir: string) => dir.slice(0, -7); // Without the random suffix.
-  const live = new Set<string>();
-  for (const dir of dirs) if (await running(dir)) live.add(session(dir));
-  for (const dir of old) if (!live.has(session(dir))) rmSync(dir, { recursive: true, force: true });
+  for (const old of list().filter(expired)) {
+    // List again: the session may have just been resumed in a new folder.
+    const folders = list().filter(dir => session(dir) === session(old));
+    if (!(await Promise.all(folders.map(running))).includes(true)) rmSync(old, { recursive: true, force: true });
+  }
 }
