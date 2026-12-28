@@ -1,6 +1,7 @@
 import { rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { readBar } from "./src/bar.ts";
 import { card } from "./src/card.ts";
 import { openCli, sessionDir, usage, type Command } from "./src/cli.ts";
 import { defaults, loadSettings, saveSettings, type Settings } from "./src/config.ts";
@@ -148,6 +149,8 @@ export default function piJob(pi: ExtensionAPI) {
           trackFinished(session.jobs);
           session.settings = defaults;
         }
+        // Version 0.3 had more bar items. Loading the settings may fail below.
+        session.settings = { ...session.settings, bottomBar: readBar(session.settings.bottomBar) };
       }
       delete host[handoff];
       session ??= await open();

@@ -1,5 +1,5 @@
 import { FooterComponent, type ExtensionUIContext, type ThemeColor } from "@earendil-works/pi-coding-agent";
-import { Container, isKeyRelease, matchesKey, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { Container, isKeyRelease, matchesKey, stripTerminalSequences, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import type { View } from "./config.ts";
 import { clock, elapsed, outcome, result, tail, type Job, type Jobs } from "./jobs.ts";
 
@@ -18,6 +18,9 @@ function lastLines(job: Job, count: number, live: boolean) {
   if (!lines) tails.set(job, lines = tail(job.log, 5, 8192));
   return lines.slice(-count);
 }
+
+/** One line that can't restyle or hide parts of itself. */
+const command = (job: Job) => stripTerminalSequences(job.command).replace(/\s+/g, " ").replace(/\p{Cc}/gu, "");
 
 function state(job: Job, live: boolean): [ThemeColor, string] {
   if (live) return job.stop || job.endedAt !== undefined ? ["warning", "● stopping"] : ["accent", "● running"];
@@ -48,7 +51,6 @@ export function renderCard(theme: Theme, width: number, height: number, { runnin
   const all = [...running, ...finished].sort((a, b) => Number(live.has(b)) - Number(live.has(a)) || b.id - a.id);
   const idWidth = Math.max(...all.map(({ id }) => String(id).length)) + 1;
   const why = (job: Job) => !live.has(job) && result(job) === "failed" ? theme.fg("muted", outcome(job)) : "";
-  const command = (job: Job) => job.command.replace(/\s+/g, " ");
   function log(job: Job, count: number, indent = "    ") {
     for (const line of lastLines(job, count, live.has(job))) row(indent + theme.fg("dim", "│ ") + theme.fg("muted", line));
   }
@@ -126,7 +128,7 @@ export function renderRunning(theme: Theme, width: number, height: number, runni
     row(theme.fg("customMessageLabel", theme.bold("[job]")) + " " + theme.fg(color, theme.bold(word.replace(/[a-z]/, c => c.toUpperCase()))) +
       dot + theme.fg("text", "#" + job.id) + dot + theme.fg("text", clock(elapsed(job))) + dot + theme.fg("muted", `limit ${job.minutes}m`),
     button && theme.fg("error", button));
-    row(theme.fg("text", "$ " + job.command.replace(/\s+/g, " ")));
+    row(theme.fg("text", "$ " + command(job)));
     row(theme.fg("muted", lastLines(job, 1, true)[0] ?? "No output yet"));
     row();
   }

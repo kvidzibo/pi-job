@@ -101,7 +101,7 @@ test("a long list scrolls to its last job", () => {
 });
 
 test("running cards fit, stay below the limit and match their buttons", () => {
-  const running = [job(1, 784, { command: "x".repeat(200) }), job(2, 5, { stop: "user" }), job(3, 1)];
+  const running = [job(1, 784, { command: "x".repeat(200) }), job(2, 5, { stop: "user" }), job(3, 1, { command: "a \x1b[8mb\x1b[0m\x07" })];
   for (const width of [30, 60, 120]) {
     const { lines, hits } = renderRunning(theme, width, 20, running, { confirming: 1 });
     assert.equal(lines.length, 12);
@@ -113,6 +113,7 @@ test("running cards fit, stay below the limit and match their buttons", () => {
   assert.match(lines[1], /\[job\] ● Running · #1 · 13:04 · limit 60m/);
   assert.match(lines[3], /No output yet/);
   assert.match(lines[7], /● Stopping · #2/);
+  assert.equal(renderRunning(theme, 80, 20, [running[2]]).lines[2].trim(), "$ a b", "a command can't hide its text");
   const regular = renderRunning(theme, 80, 8, running, { clickable: false });
   assert.equal(regular.lines.length, 6, "a short terminal gets one card");
   assert.doesNotMatch(regular.lines.join(), /Cancel/);
