@@ -40,7 +40,7 @@ export const cliFile = fileURLToPath(new URL("./pi-job.cjs", import.meta.url));
 
 export const cliVariable = (sessionId: string) => "PI_JOB_CLI_" + Buffer.from(sessionId).toString("hex");
 
-/** A private directory with the CLI socket and the job logs. */
+/** A private directory for the CLI socket. */
 export function sessionDir() {
   const base = resolve(tmpdir());
   // Unix socket paths are limited to 103 bytes on macOS.
