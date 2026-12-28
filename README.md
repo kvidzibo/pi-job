@@ -58,16 +58,25 @@ Logs stay in the system's temporary directory. Jobs run with your permissions.
 
 ## Bottom bar
 
-`◷ 2  13:04  ✔ 3  ✘ 1  ⚠ 1` means two jobs are running, the longest for 13:04.
-Three completed, one failed and one was cancelled or reached its time limit.
-When nothing runs, `◷ 5  32:35` shows the total job count and combined duration.
-Jobs that ran at the same time each count in full. The bar appears with the
-session's first job.
+`◷ 7  32:35  ✔ 3  ✘ 1  ⚠ 1` means the session has had seven jobs, running ones
+included, with a combined duration of 32:35. Three completed, one failed and one
+was cancelled or reached its time limit. The clock is highlighted while a job
+runs. Jobs that ran at the same time each count in full. The bar appears with
+the session's first job.
 
 To change it, open `/pi-job` → **Bottom bar**. Select a row with ↑/↓, choose
 **Off**, **Short** or **Long** with ←/→, and move it with Alt+↑/↓ or -/+. The
 footer previews your changes. Enter saves them, Esc discards them. Turn every
 row off to hide the bar.
+
+## Job cards
+
+Each running job has a card above the prompt with its command, running time and
+latest log line. The card stays after the agent ends its turn and disappears when
+the job ends. In Pi's fullscreen mode, click **Cancel** twice to stop the job.
+
+At most two cards show at a time, or one in a short terminal. Click **+N more
+running** to open the job list, which replaces the cards while it's open.
 
 ## Job list
 

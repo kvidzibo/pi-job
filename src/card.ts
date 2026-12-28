@@ -7,7 +7,7 @@ import { clock, elapsed, outcome, result, tail, type Job, type Jobs } from "./jo
 export const statusMark = "\u2064";
 const key = "pi-job-card";
 
-type Hit = { op: "close" | "cancel" | "expand"; id: number; y: number; x: number; end: number };
+type Hit = { op: "open" | "close" | "cancel" | "expand"; id: number; y: number; x: number; end: number };
 type Theme = ExtensionUIContext["theme"];
 
 // A finished log no longer changes.
@@ -102,8 +102,44 @@ export function renderCard(theme: Theme, width: number, height: number, { runnin
   return { lines: [...lines, ...body.slice(offset, offset + room)], hits, offset, maxOffset };
 }
 
+/** Cards for running jobs, oldest first so they keep their place when another starts. */
+export function renderRunning(theme: Theme, width: number, height: number, running: Job[],
+  { confirming, clickable = true }: { confirming?: number; clickable?: boolean } = {}) {
+  const lines: string[] = [];
+  const hits: Hit[] = [];
+  const space = width - 2;
+  if (space < 24) return { lines, hits };
+  const shown = running.slice(0, height < 12 ? 1 : 2);
+  const dot = theme.fg("muted", " · ");
+  for (const job of shown) {
+    if (lines.length) lines.push("");
+    function row(left = "", right = "") {
+      const room = space - (right ? visibleWidth(right) + 1 : 0);
+      // The reset around "…" would also end the card's background.
+      const text = truncateToWidth(left, room, "…", true).replaceAll("\x1b[0m", "\x1b[22;39m");
+      lines.push(theme.bg("toolPendingBg", " " + text + (right && " " + right) + " "));
+    }
+    const [color, word] = state(job, true);
+    const button = clickable && !job.stop && job.endedAt === undefined ? confirming === job.id ? "[ Confirm cancel ]" : "[ Cancel ]" : "";
+    row();
+    if (button) hits.push({ op: "cancel", id: job.id, y: lines.length, x: width - 1 - button.length, end: width - 1 });
+    row(theme.fg("customMessageLabel", theme.bold("[job]")) + " " + theme.fg(color, theme.bold(word.replace(/[a-z]/, c => c.toUpperCase()))) +
+      dot + theme.fg("text", "#" + job.id) + dot + theme.fg("text", clock(elapsed(job))) + dot + theme.fg("muted", `limit ${job.minutes}m`),
+    button && theme.fg("error", button));
+    row(theme.fg("text", "$ " + job.command.replace(/\s+/g, " ")));
+    row(theme.fg("muted", lastLines(job, 1, true)[0] ?? "No output yet"));
+    row();
+  }
+  const more = running.length - shown.length;
+  if (more) {
+    hits.push({ op: "open", id: 0, y: lines.length, x: 0, end: width });
+    lines.push(" " + theme.fg("muted", `+${more} more running`));
+  }
+  return { lines, hits };
+}
+
 export function card(ui: ExtensionUIContext, jobs: Jobs, cancel: (id: number) => void, view: () => View) {
-  let toggle = () => {};
+  let toggle = () => {}, update = () => {};
   ui.setWidget(key, tui => {
     let open = false, disposed = false;
     let offset = 0, maxOffset = 0;
@@ -112,14 +148,17 @@ export function card(ui: ExtensionUIContext, jobs: Jobs, cancel: (id: number) =>
     let pressed: Hit | undefined;
     let confirming: number | undefined;
     let ticker: NodeJS.Timeout | undefined, reset: NodeJS.Timeout | undefined;
+    update = () => {
+      clearInterval(ticker);
+      if (open || jobs.running.length) ticker = setInterval(() => tui.requestRender(), 1000).unref();
+      tui.requestRender();
+    };
     toggle = () => {
       open = !open && jobs.running.length + jobs.finished.length > 0;
       confirming = undefined;
       offset = 0;
       expanded.clear();
-      clearInterval(ticker);
-      if (open) ticker = setInterval(() => tui.requestRender(), 1000).unref();
-      tui.requestRender();
+      update();
     };
     // setStatus is text-only, so listen on the container around Pi's footer.
     const dock = tui.children.at(-1);
@@ -170,13 +209,13 @@ export function card(ui: ExtensionUIContext, jobs: Jobs, cancel: (id: number) =>
           scroll(Math.sign(event.wheelDelta));
           return { handled: true };
         }
-        if (!open || event.button !== "left" || (event.type !== "press" && event.type !== "click")) return;
+        if (event.button !== "left" || (event.type !== "press" && event.type !== "click")) return;
         const hit = hits.find(h => h.y === event.y && event.x >= h.x && event.x < h.end);
         if (event.type === "press") pressed = hit;
         // The list can move under the pointer between press and click.
         else if (hit && pressed && hit.op === pressed.op && hit.id === pressed.id) {
           const { op, id } = hit;
-          if (op === "close") toggle();
+          if (op === "close" || op === "open") toggle();
           else if (op === "expand") {
             if (!expanded.delete(id)) expanded.add(id);
           } else if (confirming === id) {
@@ -192,13 +231,18 @@ export function card(ui: ExtensionUIContext, jobs: Jobs, cancel: (id: number) =>
         if (hit) return { handled: true };
       },
       render(width) {
-        if (!open) return [];
-        const card = renderCard(ui.theme, width, Math.max(8, Math.floor(tui.terminal.rows / 2)), jobs,
+        const height = Math.max(8, Math.floor(tui.terminal.rows / 2));
+        if (!open) {
+          const cards = renderRunning(ui.theme, width, height, jobs.running, { confirming, clickable: tui.mode !== "regular" });
+          hits = cards.hits;
+          return cards.lines;
+        }
+        const card = renderCard(ui.theme, width, height, jobs,
           { view: view(), expanded, confirming, offset });
         ({ hits, offset, maxOffset } = card);
         return card.lines;
       },
     };
   });
-  return { toggle: () => toggle(), clear: () => ui.setWidget(key, undefined) };
+  return { toggle: () => toggle(), update: () => update(), clear: () => ui.setWidget(key, undefined) };
 }

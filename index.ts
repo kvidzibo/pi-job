@@ -100,6 +100,7 @@ export default function piJob(pi: ExtensionAPI) {
 
   function changed() {
     bar?.paint();
+    list?.update();
     updateMonitor();
     deliver();
   }
