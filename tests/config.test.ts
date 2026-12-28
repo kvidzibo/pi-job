@@ -39,5 +39,5 @@ test("a saved bar keeps its order, and an invalid one falls back", () => {
     assert.equal(readBar(value), defaultBar);
   }
   assert.ok(readBar(false).every(item => item.format === "off"), "the old switch still hides the bar");
-  assert.equal(example({ id: "totalTime", format: "short" }), "Σ 32:35");
+  assert.equal(example({ id: "totalTime", format: "short" }), "6\u00a0\u00a032:35");
 });

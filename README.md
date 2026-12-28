@@ -60,8 +60,9 @@ Logs stay in the system's temporary directory. Jobs run with your permissions.
 
 `◷ 2  13:04  ✔ 3  ✘ 1  ⚠ 1` means two jobs are running, the longest for 13:04.
 Three completed, one failed and one was cancelled or reached its time limit.
-When nothing runs, `◷ Σ 32:35` shows the total time of all jobs. Jobs that ran
-at the same time each count in full. The bar appears with the session's first job.
+When nothing runs, `◷ 5  32:35` shows the total job count and combined duration.
+Jobs that ran at the same time each count in full. The bar appears with the
+session's first job.
 
 To change it, open `/pi-job` → **Bottom bar**. Select a row with ↑/↓, choose
 **Off**, **Short** or **Long** with ←/→, and move it with Alt+↑/↓ or -/+. The
