@@ -5,13 +5,13 @@ import { FooterComponent, type ExtensionUIContext } from "@earendil-works/pi-cod
 import { Container, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { defaultBar, readBar, type BarItem } from "../src/bar.ts";
 import { barEditor } from "../src/bar-editor.ts";
-import { card, renderCard, statusMark } from "../src/card.ts";
+import { card, renderCard, renderRunning, statusMark } from "../src/card.ts";
 import { views, type View } from "../src/config.ts";
 import { footer } from "../src/footer.ts";
 import { upload } from "../src/icons.ts";
 import type { Job, Jobs } from "../src/jobs.ts";
 
-const theme = { fg: (_: string, text: string) => text, bold: (text: string) => text, getFgAnsi: () => "" } as unknown as ExtensionUIContext["theme"];
+const theme = { fg: (_: string, text: string) => text, bg: (_: string, text: string) => text, bold: (text: string) => text, getFgAnsi: () => "" } as unknown as ExtensionUIContext["theme"];
 const job = (id: number, seconds: number, extra?: Partial<Job>): Job =>
   ({ id, command: "npm  run\ntest", log: `/missing/${id}.log`, minutes: 60, startedAt: performance.now() - seconds * 1000, ...extra });
 
@@ -20,7 +20,7 @@ const ended = (id: number, seconds: number, extra: Partial<Job> = { code: 0 }) =
   return { ...result, endedAt: result.startedAt + seconds * 1000 };
 };
 
-test("the footer shows the longest running time, then the total time, with outcomes", () => {
+test("the footer always shows the total job count and time, with outcomes", () => {
   let shown: string | undefined;
   const jobs = { running: [] as Job[], finished: [] as Job[] };
   const bar = footer({ theme, setStatus: (_: string, text?: string) => { shown = text; }, setWidget() {} } as unknown as ExtensionUIContext,
@@ -31,10 +31,10 @@ test("the footer shows the longest running time, then the total time, with outco
   };
   assert.equal(text(), undefined);
   jobs.running = [job(1, 784), job(2, 3840)];
-  assert.equal(text(), "◷ 2  1:04:00");
+  assert.equal(text(), "◷ 2  1:17:04");
   jobs.running = [job(1, 784)];
   jobs.finished = [ended(2, 3840), ended(3, 5, { code: 1 }), ended(4, 60, { stop: "limit" }), ended(5, 10, { stop: "agent" })];
-  assert.equal(text(), "◷ 1  13:04  ✔ 1  ✘ 1  ⚠ 2");
+  assert.equal(text(), "◷ 5  1:18:19  ✔ 1  ✘ 1  ⚠ 2");
   jobs.running = [];
   assert.equal(text(), "◷ 4  1:05:15  ✔ 1  ✘ 1  ⚠ 2");
   bar.setLayout([{ id: "failed", format: "long" }, { id: "totalTime", format: "long" }, { id: "completed", format: "off" }]);
@@ -57,7 +57,7 @@ test("icons are complete tinted images", () => {
 
 test("the bar editor previews changes, and only Enter keeps them", () => {
   const previews: BarItem[][] = [], results: (BarItem[] | undefined)[] = [];
-  const editor = barEditor({ ...theme, bg: (_: string, text: string) => text } as typeof theme, defaultBar,
+  const editor = barEditor(theme, defaultBar,
     items => previews.push(items), items => results.push(items));
   const press = (...keys: string[]) => keys.forEach(key => editor.handleInput!(key));
   press("\x1b[A", "\x1b[C", "\x1b[C"); // Up at the top and Right after Long do nothing.
@@ -100,6 +100,25 @@ test("a long list scrolls to its last job", () => {
   assert.ok(end.hits.every(hit => hit.y < 12));
 });
 
+test("running cards fit, stay below the limit and match their buttons", () => {
+  const running = [job(1, 784, { command: "x".repeat(200) }), job(2, 5, { stop: "user" }), job(3, 1, { command: "a \x1b[8mb\x1b[0m\x07" })];
+  for (const width of [30, 60, 120]) {
+    const { lines, hits } = renderRunning(theme, width, 20, running, { confirming: 1 });
+    assert.equal(lines.length, 12);
+    for (const line of lines) assert.ok(visibleWidth(line) <= width, line);
+    assert.deepEqual(hits.map(({ op, id, y, x, end }) => [op, id, stripTerminalSequences(lines[y]).slice(x, end).trim()]),
+      [["cancel", 1, "[ Confirm cancel ]"], ["open", 0, "+1 more running"]]);
+  }
+  const { lines } = renderRunning(theme, 80, 20, running);
+  assert.match(lines[1], /\[job\] ● Running · #1 · 13:04 · limit 60m/);
+  assert.match(lines[3], /No output yet/);
+  assert.match(lines[7], /● Stopping · #2/);
+  assert.equal(renderRunning(theme, 80, 20, [running[2]]).lines[2].trim(), "$ a b", "a command can't hide its text");
+  const regular = renderRunning(theme, 80, 8, running, { clickable: false });
+  assert.equal(regular.lines.length, 6, "a short terminal gets one card");
+  assert.doesNotMatch(regular.lines.join(), /Cancel/);
+});
+
 test("clicking the footer opens the list, and two clicks cancel a job", t => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   // Pi Context publishes its own marked status before Pi Job.
@@ -118,11 +137,22 @@ test("clicking the footer opens the list, and two clicks cancel a job", t => {
   const list = card(ui as unknown as ExtensionUIContext, jobs as unknown as Jobs, id => cancelled.push(id), () => view);
   const at = (type: string, x: number, y: number) => ({ type, x, y, button: "left", width: 80 }) as never;
   const click = (x: number, y: number) => { for (const type of ["press", "click"]) widget.handleMouse(at(type, x, y)); };
-  const open = () => widget.render(80).length > 0;
+  const open = () => /^ Jobs /.test(widget.render(80)[0] ?? "");
   const button = () => {
     const y = widget.render(80).findIndex((line: string) => /ancel \]/.test(line));
     click(76, y);
   };
+
+  assert.match(widget.render(80)[1], /● Running · #4/);
+  button();
+  button();
+  assert.deepEqual(cancelled.splice(0), [4], "a card can cancel its job");
+  jobs.running = [job(4, 10), job(5, 1), job(6, 1)];
+  widget.render(80);
+  click(3, 11); // +1 more running
+  assert.equal(open(), true);
+  list.toggle();
+  jobs.running = [job(4, 10)];
 
   dock.handleMouse!(at("click", 1, 1)); // Pi Context.
   assert.equal(open(), false);
@@ -143,7 +173,10 @@ test("clicking the footer opens the list, and two clicks cancel a job", t => {
   assert.equal(input("\x1b"), undefined, "a closed list leaves Esc to Pi");
   list.toggle();
   jobs.running = [];
+  list.toggle();
+  assert.deepEqual(widget.render(80), [], "nothing shows once no job runs");
   jobs.finished = Array.from({ length: 40 }, (_, i) => ended(i + 1, 1));
+  list.toggle();
   view = "compact";
   assert.match(widget.render(80)[2], /▸ #40/, "finished jobs stay, and the view can change");
   click(10, 2);

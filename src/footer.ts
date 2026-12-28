@@ -20,9 +20,7 @@ export function footer(ui: ExtensionUIContext, jobs: Jobs, layout: BarItem[]) {
     }
     const values: Record<BarId, () => string | number | false> = {
       indicator: () => icon.render(running.length ? "accent" : "muted", "◷"),
-      running: () => running.length && theme.fg("text", String(running.length)),
-      elapsed: () => running.length && theme.fg("accent", clock(Math.max(...running.map(elapsed)))),
-      totalTime: () => !running.length && theme.fg("text", clock(finished.reduce((sum, job) => sum + elapsed(job), 0))),
+      totalTime: () => theme.fg("text", clock([...running, ...finished].reduce((sum, job) => sum + elapsed(job), 0))),
       completed: () => count("completed", "success", "✔"),
       failed: () => count("failed", "error", "✘"),
       stopped: () => count("stopped", "warning", "⚠"),

@@ -35,7 +35,8 @@ test("settings fall back per field, keep unknown fields, and never replace a bro
 test("a saved bar keeps its order, and an invalid one falls back", () => {
   const moved = [...defaultBar.slice(1), { ...defaultBar[0], format: "long" as const }];
   assert.deepEqual(readBar(moved), moved);
-  for (const value of [undefined, true, moved.slice(1), [...moved, moved[0]], moved.with(0, { id: "running", format: "huge" } as never)]) {
+  assert.deepEqual(readBar([{ id: "running", format: "short" }, ...moved, { id: "elapsed", format: "off" }]), moved, "0.3 had two more items");
+  for (const value of [undefined, true, moved.slice(1), [...moved, moved[0]], moved.with(0, { id: "totalTime", format: "huge" } as never)]) {
     assert.equal(readBar(value), defaultBar);
   }
   assert.ok(readBar(false).every(item => item.format === "off"), "the old switch still hides the bar");
