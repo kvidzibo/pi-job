@@ -189,4 +189,6 @@ test("the report keeps a long final line and says when earlier output was left o
   assert.ok(report(job, 2).content.includes(`Last 2 lines (earlier output left out, see the log):\n<untrusted-job-output>\n${cut}\n`));
   writeFileSync(log, "start\n" + "z".repeat(70_000) + "\n");
   assert.ok(report(job, 20).content.includes(`Last line (earlier output left out, see the log):\n<untrusted-job-output>\n${"z".repeat(4000)}…\n</`), "the byte limit counts too");
+  writeFileSync(log, "start\n" + "\n".repeat(70_000));
+  assert.match(report(job, 20).content, /Only blank output at the end, see the log/);
 });

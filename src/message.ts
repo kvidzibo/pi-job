@@ -20,7 +20,7 @@ export function report(job: Job, count: number, quiet?: number) {
     : `ended: ${details.outcome} after ${details.duration}.`;
   const content = `Background job #${job.id} ${status}\n` +
     `Command: ${job.command}\nLog: ${job.log}\n` + (lines.length
-    ? `Last ${lines.length === 1 ? "line" : lines.length + " lines"}${omitted ? " (earlier output left out, see the log)" : ""}:\n<untrusted-job-output>\n${output}\n</untrusted-job-output>` : "No output.");
+    ? `Last ${lines.length === 1 ? "line" : lines.length + " lines"}${omitted ? " (earlier output left out, see the log)" : ""}:\n<untrusted-job-output>\n${output}\n</untrusted-job-output>` : omitted ? "Only blank output at the end, see the log for earlier output." : "No output.");
   return { content, details };
 }
 
