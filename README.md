@@ -37,7 +37,9 @@ secrets (`*TOKEN*`, `*KEY*` and so on) are replaced with the variable's name.
 When a job ends, the agent gets its exit status, duration, log path and last log
 lines. The last line can have up to 4,000 characters, the others 300. The report
 says when earlier output was left out. An idle agent starts a new turn. A busy
-one sees the result after its current tool calls.
+one sees the result after its current tool calls. If Pi fails to start the turn,
+pi-job sends the result again after 5 seconds, then waits longer after each
+failure, up to 5 minutes.
 
 If a job produces no output for **20 minutes**, Pi wakes the agent with the
 elapsed time and latest log lines so it can check whether the job is stuck.
@@ -50,15 +52,16 @@ This also applies to jobs already running.
 - **Esc** stops the agent, not its jobs. Results that were waiting for the
   aborted turn are added to the chat without restarting the agent.
 - **`/reload`** keeps jobs running.
-- **Quitting Pi**, or switching to another session, stops them. If Pi itself is
-  killed with `SIGKILL`, its jobs keep running without a time limit.
+- **Quitting Pi**, or switching to another session, stops them and records each
+  one in the chat, so the agent knows when you resume. If Pi itself is killed with `SIGKILL`, its jobs keep running without a time limit.
 - **Cancelling** and the **time limit** also stop the job's child processes,
   with `SIGTERM` first and `SIGKILL` after 3 seconds.
 
 Logs are saved in `~/.local/state/pi-job/`, readable only by you, and survive
 quitting and reboots. Each time you open a session, it gets a new folder named
 after its ID. When a session starts, Pi deletes folders older than 14 days, except
-those of sessions still running.
+those of sessions still running. `pi-job.log` in the same folder lists wake-ups
+that failed and jobs recorded when the session closed.
 
 Jobs run with your permissions.
 

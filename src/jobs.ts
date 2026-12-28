@@ -9,7 +9,7 @@ import { stripTerminalSequences } from "@earendil-works/pi-tui";
 export interface Request { command: string; cwd: string; env?: NodeJS.ProcessEnv; minutes: number }
 
 // "agent" cancellations are answered directly, so they don't wake the agent.
-type Stop = "agent" | "user" | "limit";
+type Stop = "agent" | "user" | "limit" | "session";
 
 export interface Job {
   id: number;
@@ -40,6 +40,7 @@ export const maxMinutes = Math.floor(0x7fffffff / 60_000);
 
 export function outcome({ stop, code, signal, minutes }: Job) {
   if (stop === "limit") return `stopped at the ${minutes} min time limit`;
+  if (stop === "session") return "stopped when the session closed";
   if (stop) return "cancelled by the user";
   return signal ? `killed by ${signal}` : `exit ${code}`;
 }

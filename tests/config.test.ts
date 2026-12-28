@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { promisify } from "node:util";
 import { defaultBar, example, readBar } from "../src/bar.ts";
 import { defaults, loadSettings, saveSettings } from "../src/config.ts";
 
-test("settings fall back per field, keep unknown fields, and never replace a broken file", async t => {
+async function setup(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), "pi-job-config-"));
   const previous = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = dir;
@@ -15,7 +17,11 @@ test("settings fall back per field, keep unknown fields, and never replace a bro
     else process.env.PI_CODING_AGENT_DIR = previous;
     await rm(dir, { recursive: true, force: true });
   });
-  const file = join(dir, "pi-job.json");
+  return { dir, file: join(dir, "pi-job.json") };
+}
+
+test("settings fall back per field, keep unknown fields, and never replace a broken file", async t => {
+  const { file } = await setup(t);
   assert.deepEqual(await loadSettings(), defaults);
   await writeFile(file, '{"timeoutMinutes": -1, "logLines": 50, "other": 1}');
   assert.deepEqual(await loadSettings(), { ...defaults, logLines: 50 });
@@ -30,6 +36,18 @@ test("settings fall back per field, keep unknown fields, and never replace a bro
   await assert.rejects(loadSettings(), /Invalid pi-job\.json/);
   await assert.rejects(saveSettings({ logLines: 10 }), /Invalid pi-job\.json/);
   assert.equal(await readFile(file, "utf8"), "{broken");
+});
+
+test("Pi processes saving at once keep each other's settings, even after one crashed", { timeout: 20000 }, async t => {
+  const { dir, file } = await setup(t);
+  await mkdir(file + ".lock");
+  await utimes(file + ".lock", 0, 0);
+  const config = new URL("../src/config.ts", import.meta.url).href;
+  const names = ["a", "b", "c", "d"];
+  await Promise.all(names.map(name => promisify(execFile)(process.execPath, ["--input-type=module", "-e",
+    `import { saveSettings } from "${config}"; for (let i = 1; i <= 25; i++) await saveSettings({ ["${name}" + i]: i });`])));
+  assert.equal(Object.keys(JSON.parse(await readFile(file, "utf8"))).length, 100);
+  assert.deepEqual(await readdir(dir), ["pi-job.json"]);
 });
 
 test("a saved bar keeps its order, and an invalid one falls back", () => {

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { defaultBar, readBar, type BarItem } from "./bar.ts";
 import { maxMinutes } from "./jobs.ts";
@@ -41,12 +42,31 @@ export async function loadSettings(): Promise<Settings> {
   };
 }
 
+/** Keeps other Pi processes from saving until the returned function is called. */
+async function lock() {
+  const dir = path() + ".lock";
+  for (const end = performance.now() + 10_000; performance.now() < end; await sleep(20)) {
+    try {
+      await mkdir(dir, { mode: 0o700 });
+      return () => rm(dir, { recursive: true, force: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    // A save takes milliseconds, so an old lock is left over from a crash.
+    const made = await stat(dir).then(({ mtimeMs }) => mtimeMs, () => Date.now());
+    if (Date.now() - made > 5000) await rm(dir, { recursive: true, force: true });
+  }
+  throw new Error("Another Pi is saving pi-job.json. Try again.");
+}
+
 export async function saveSettings(patch: Partial<Settings>) {
   const temp = path() + "." + randomUUID();
+  const unlock = await lock();
   try {
     await writeFile(temp, JSON.stringify({ ...await read(), ...patch }, null, 2) + "\n", { mode: 0o600 });
     await rename(temp, path());
   } finally {
     await rm(temp, { force: true });
+    await unlock();
   }
 }
