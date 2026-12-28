@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -24,7 +24,7 @@ async function until(check: () => unknown) {
 
 async function setup(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), "pi-job-session-"));
-  for (const [key, value] of Object.entries({ PI_CODING_AGENT_DIR: dir, PI_SUBAGENT_DEPTH: "0" })) {
+  for (const [key, value] of Object.entries({ HOME: dir, PI_CODING_AGENT_DIR: dir, PI_SUBAGENT_DEPTH: "0" })) {
     const previous = process.env[key];
     process.env[key] = value;
     t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
@@ -251,13 +251,16 @@ test("a reload that removes the extension stops its jobs", { timeout: 20000 }, a
   assert.equal(s.busy(), false, "a late instance starts afresh");
 });
 
-test("quitting stops jobs and closes the CLI but keeps the logs", { timeout: 20000 }, async t => {
+test("quitting stops jobs and closes the CLI but keeps the logs for a resumed session", { timeout: 20000 }, async t => {
   const s = await setup(t);
   await s.run("echo started; sleep 60; touch late");
   await sleep(100);
   await s.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
-  assert.equal(existsSync(s.socket), false);
-  const log = join(dirname(s.socket), "1.log");
-  assert.ok(existsSync(log));
+  assert.equal(existsSync(dirname(s.socket)), false);
+  const log = join(s.dir, ".local/state/pi-job", s.session.sessionManager.getSessionId(), "1.log");
+  assert.equal(readFileSync(log, "utf8"), "started\n");
   assert.deepEqual(s.results(), []);
+  await s.session.extensionRunner.emit({ type: "session_start", reason: "resume" });
+  assert.match((await s.run("true")).stdout, /Job #2 started/);
+  assert.equal(readFileSync(log, "utf8"), "started\n");
 });

@@ -8,6 +8,7 @@ import { cliFile, cliVariable, openCli, sessionDir, usage, type Command } from "
 import { defaults, loadSettings, saveSettings, type Settings } from "./src/config.ts";
 import { footer } from "./src/footer.ts";
 import { Jobs, clock, elapsed, nextReminder, outcome, trackFinished, type Job } from "./src/jobs.ts";
+import { closeLogs, deleteOldLogs, openLogs } from "./src/logs.ts";
 import { menu } from "./src/menu.ts";
 import { renderReport, report } from "./src/message.ts";
 
@@ -17,24 +18,29 @@ const section = "job_cli";
 /** Everything that survives /reload, including the CLI socket. */
 interface Session {
   jobs: Jobs;
+  /** Holds the CLI socket. */
   dir: string;
+  /** Missing up to version 0.5.0, which kept the logs in `dir`. */
+  logs?: string;
   cli: Awaited<ReturnType<typeof openCli>>;
   settings: Settings;
   /** Set while waiting for the next extension instance. */
   unclaimed?: NodeJS.Timeout;
 }
 
-async function close({ cli, jobs, dir }: Session) {
+async function close({ cli, jobs, dir, logs }: Session) {
   cli.close();
   await jobs.close();
   // Keep logs that the transcript refers to.
-  if (!jobs.started) rmSync(dir, { recursive: true, force: true });
+  if (logs || !jobs.started) rmSync(dir, { recursive: true, force: true });
+  if (logs) closeLogs(logs);
 }
 
 async function open(sessionId: string): Promise<Session> {
   const dir = sessionDir();
-  const jobs = new Jobs(dir);
-  const session = { jobs, dir, settings: defaults } as Session;
+  const logs = openLogs(sessionId);
+  const jobs = new Jobs(logs);
+  const session = { jobs, dir, logs, settings: defaults } as Session;
   session.cli = await openCli(dir, sessionId, async (command: Command) => {
     if (command.op === "cancel") {
       const job = await jobs.stop(command.id, "agent");
@@ -157,7 +163,14 @@ export default function piJob(pi: ExtensionAPI) {
         session.settings = { ...session.settings, bottomBar: readBar(session.settings.bottomBar) };
       }
       delete host[handoff];
-      session ??= await open(current.sessionManager.getSessionId());
+      if (!session) {
+        session = await open(current.sessionManager.getSessionId());
+        try {
+          deleteOldLogs();
+        } catch (error) {
+          current.ui.notify("Pi Job couldn't delete old logs: " + (error as Error).message, "warning");
+        }
+      }
       session.jobs.onChange = changed;
       try {
         session.settings = await loadSettings();

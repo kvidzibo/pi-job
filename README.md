@@ -55,7 +55,12 @@ This also applies to jobs already running.
 - **Cancelling** and the **time limit** also stop the job's child processes,
   with `SIGTERM` first and `SIGKILL` after 3 seconds.
 
-Logs stay in the system's temporary directory. Jobs run with your permissions.
+Logs are saved in `~/.local/state/pi-job/<session>/`, readable only by you, and
+survive quitting and reboots. When a session starts, Pi deletes log folders unused
+for 14 days, except those of sessions still running. A resumed session continues
+its job numbers.
+
+Jobs run with your permissions.
 
 ## Bottom bar
 

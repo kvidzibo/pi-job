@@ -174,10 +174,21 @@ export class Jobs {
   get running() { return [...this.#running.values()].map(({ job }) => job); }
   get started() { return this.#lastId > 0; }
 
+  /** A resumed session still has its earlier logs, so continue their numbering. */
+  #createLog() {
+    for (;;) {
+      const id = ++this.#lastId;
+      const log = join(this.#dir, id + ".log");
+      try {
+        return { id, log, fd: openSync(log, "wx", 0o600) };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+    }
+  }
+
   async start({ command, cwd, env, minutes }: Request) {
-    const id = ++this.#lastId;
-    const log = join(this.#dir, id + ".log");
-    const fd = openSync(log, "wx", 0o600);
+    const { id, log, fd } = this.#createLog();
     let child;
     try {
       const { shell, args } = getShellConfig();
