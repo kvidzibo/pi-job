@@ -1,5 +1,4 @@
-// Copied into the owning session's private directory. No install or PATH changes.
-const { join } = require("node:path");
+// Pi gives shell commands their session ID and the address of its private socket.
 const { connect } = require("node:net");
 
 function fail(message) {
@@ -7,7 +6,13 @@ function fail(message) {
   process.exitCode = 1;
 }
 
-const socket = connect(join(__dirname, "ipc"), () => {
+const address = process.env["PI_JOB_CLI_" + Buffer.from(process.env.PI_SESSION_ID ?? "").toString("hex")];
+if (!address) {
+  fail("Pi Job session unavailable. Use Pi's bash tool; after an update, run /reload.");
+  process.exit();
+}
+
+const socket = connect(address, () => {
   socket.write(JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env: process.env }) + "\n");
 });
 let response = "";

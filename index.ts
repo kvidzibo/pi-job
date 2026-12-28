@@ -30,11 +30,11 @@ async function close({ cli, jobs, dir }: Session) {
   if (!jobs.started) rmSync(dir, { recursive: true, force: true });
 }
 
-async function open(): Promise<Session> {
+async function open(sessionId: string): Promise<Session> {
   const dir = sessionDir();
   const jobs = new Jobs(dir);
   const session = { jobs, dir, settings: defaults } as Session;
-  session.cli = await openCli(dir, async (command: Command) => {
+  session.cli = await openCli(dir, sessionId, async (command: Command) => {
     if (command.op === "cancel") {
       const job = await jobs.stop(command.id, "agent");
       if (job.stop !== "agent") return `Job #${job.id} had already ended: ${outcome(job)}. Its result follows.`;
@@ -153,7 +153,7 @@ export default function piJob(pi: ExtensionAPI) {
         session.settings = { ...session.settings, bottomBar: readBar(session.settings.bottomBar) };
       }
       delete host[handoff];
-      session ??= await open();
+      session ??= await open(current.sessionManager.getSessionId());
       session.jobs.onChange = changed;
       try {
         session.settings = await loadSettings();

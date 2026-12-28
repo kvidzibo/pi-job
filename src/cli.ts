@@ -1,8 +1,9 @@
 import { once } from "node:events";
-import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { maxMinutes } from "./jobs.ts";
 
 export type Command = { op: "run"; command: string; minutes?: number; cwd: string; env: NodeJS.ProcessEnv } |
@@ -33,15 +34,19 @@ export function parse({ argv, cwd, env }: { argv: string[]; cwd: string; env: No
   return { op, command: args[0], minutes, cwd, env };
 }
 
-/** A private directory with the CLI, its socket and the job logs. */
+// The prompt only names this packaged script, so it stays identical across
+// reloads and resumes. Shell commands inherit the private address instead.
+const file = fileURLToPath(new URL("./pi-job.cjs", import.meta.url));
+
+/** A private directory with the CLI socket and the job logs. */
 export function sessionDir() {
   const base = resolve(tmpdir());
   // Unix socket paths are limited to 103 bytes on macOS.
   return mkdtempSync(join(Buffer.byteLength(base) > 80 ? "/tmp" : base, "pi-job-"));
 }
 
-export async function openCli(dir: string, execute: (command: Command) => Promise<string>) {
-  const file = join(dir, "cli");
+export async function openCli(dir: string, sessionId: string, execute: (command: Command) => Promise<string>) {
+  const variable = "PI_JOB_CLI_" + Buffer.from(sessionId).toString("hex");
   const address = join(dir, "ipc");
   const sockets = new Set<Socket>();
   const server = createServer(socket => {
@@ -65,13 +70,14 @@ export async function openCli(dir: string, execute: (command: Command) => Promis
     });
   });
   function close() {
+    if (process.env[variable] === address) delete process.env[variable];
     server.close();
     for (const socket of sockets) socket.destroy();
-    for (const path of [file, address]) rmSync(path, { force: true });
+    rmSync(address, { force: true });
   }
-  copyFileSync(new URL("./pi-job.cjs", import.meta.url), file);
   server.listen(address);
   await once(server, "listening");
   server.unref();
+  process.env[variable] = address;
   return { file, close };
 }

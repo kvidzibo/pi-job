@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync, realpathSync, rmSync, statSync } from "node:fs";
@@ -25,19 +26,27 @@ test("the private CLI passes on its directory and environment, and closes with i
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   assert.equal(statSync(dir).mode & 0o077, 0);
   const commands: Command[] = [];
-  const cli = await openCli(dir, async command => {
+  const cli = await openCli(dir, "parent.test", async command => {
     commands.push(command);
     if (command.op === "cancel") throw new Error("No running job.");
     return "started";
   });
   const cwd = realpathSync(tmpdir());
   const invoke = (...args: string[]) => promisify(execFile)(process.execPath, [cli.file, ...args],
-    { cwd, env: { ...process.env, FIXTURE: "é\n1" }, timeout: 5000 });
+    { cwd, env: { ...process.env, PI_SESSION_ID: "parent.test", FIXTURE: "é\n1" }, timeout: 5000 });
   assert.equal((await invoke("run", "echo 'hi'\n")).stdout, "started\n");
   const [command] = commands;
   assert.ok(command.op === "run");
   assert.deepEqual([command.command, command.cwd, command.env.FIXTURE], ["echo 'hi'\n", cwd, "é\n1"]);
   await assert.rejects(invoke("cancel", "4"), { code: 1, stderr: "No running job.\n" });
+  // A late close of the old session must not disconnect its successor.
+  const next = sessionDir();
+  t.after(() => rmSync(next, { recursive: true, force: true }));
+  const reopened = await openCli(next, "parent.test", async () => "reopened");
+  t.after(() => reopened.close());
   cli.close();
-  assert.equal(existsSync(cli.file), false);
+  assert.equal(existsSync(join(dir, "ipc")), false);
+  assert.equal((await invoke("run", "true")).stdout, "reopened\n");
+  reopened.close();
+  await assert.rejects(invoke("run", "true"), { code: 1, stderr: /session unavailable/ });
 });

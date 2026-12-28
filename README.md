@@ -23,7 +23,7 @@ pi-job run [--timeout MINUTES] COMMAND
 pi-job cancel ID
 ```
 
-`pi-job` stands for a private script created for each session, so nothing is
+`pi-job` stands for the packaged script shown to the agent, so nothing is
 added to your PATH. `run` returns a job ID and log path immediately. The command
 keeps the directory and environment it was started from. Pass it as one
 single-quoted argument: the job's own shell handles pipes, `&&` and variables.
