@@ -174,3 +174,19 @@ test("the tail is clean, bounded and cannot leave its boundary in the report", t
   assert.equal(details.ok, true);
   assert.equal(clock(61_000), "1:01");
 });
+
+test("the report keeps a long final line and says when earlier output was left out", t => {
+  const { dir } = setup(t);
+  const log = join(dir, "x.log");
+  const job: Job = { id: 7, command: "make", log, minutes: 60, startedAt: 0, endedAt: 1000, code: 0, signal: null };
+  const json = JSON.stringify({ failed: Array.from({ length: 200 }, (_, i) => "test " + i), ok: false });
+  const long = "y".repeat(400);
+  const cut = "y".repeat(300) + "…";
+  writeFileSync(log, `first\n${long}\n${json}\n`);
+  const whole = report(job, 3);
+  assert.ok(whole.content.includes(`Last 3 lines:\n<untrusted-job-output>\nfirst\n${cut}\n${json}\n</`));
+  assert.deepEqual(whole.details.lines, ["first", cut, json.slice(0, 300) + "…"], "the UI stays short");
+  assert.ok(report(job, 2).content.includes(`Last 2 lines (earlier output left out, see the log):\n<untrusted-job-output>\n${cut}\n`));
+  writeFileSync(log, "start\n" + "z".repeat(70_000) + "\n");
+  assert.ok(report(job, 20).content.includes(`Last line (earlier output left out, see the log):\n<untrusted-job-output>\n${"z".repeat(4000)}…\n</`), "the byte limit counts too");
+});

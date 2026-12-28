@@ -22,7 +22,7 @@ test("settings fall back per field, keep unknown fields, and never replace a bro
   await saveSettings({ jobList: "compact" });
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { timeoutMinutes: -1, logLines: 50, other: 1, jobList: "compact" });
   assert.equal((await loadSettings()).jobList, "compact");
-  for (const [value, expected] of [[5, 5], [0, 0], [-1, 10], [0.5, 10]]) {
+  for (const [value, expected] of [[5, 5], [0, 0], [-1, 20], [0.5, 20]]) {
     await saveSettings({ quietMinutes: value });
     assert.equal((await loadSettings()).quietMinutes, expected);
   }

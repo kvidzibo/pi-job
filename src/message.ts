@@ -1,23 +1,26 @@
 import type { MessageRenderer, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { Box, Text } from "@earendil-works/pi-tui";
-import { clock, elapsed, outcome, result, tail, type Job } from "./jobs.ts";
+import { clock, elapsed, outcome, readTail, result, shorten, type Job } from "./jobs.ts";
 
 interface Details { id: number; command: string; log: string; outcome: string; duration: string; ok: boolean; stopped: boolean; running?: boolean; lines: string[] }
 
 export function report(job: Job, count: number, quiet?: number) {
-  const lines = tail(job.log, count);
+  const { lines: full, omitted } = readTail(job.log, count);
+  const lines = full.map(line => shorten(line));
   const running = quiet !== undefined;
   const details: Details = { id: job.id, command: job.command, log: job.log, running,
     outcome: running ? `no new output for ${clock(quiet)}` : outcome(job),
     duration: clock(elapsed(job)), ok: result(job) === "completed", stopped: result(job) === "stopped", lines };
+  // The last line often holds the whole result, such as a JSON summary.
+  const shown = [...lines.slice(0, -1), ...full.slice(-1).map(line => shorten(line, 4000))];
   // Pi sends custom messages as user text, so keep the log inside its boundary.
-  const output = lines.join("\n").replace(/<(?=\/?untrusted-job-output\b)/gi, "&lt;");
+  const output = shown.join("\n").replace(/<(?=\/?untrusted-job-output\b)/gi, "&lt;");
   const status = running
     ? `has been running for ${details.duration} with ${details.outcome}. Check whether it's stuck. If it's making progress, leave it running.`
     : `ended: ${details.outcome} after ${details.duration}.`;
   const content = `Background job #${job.id} ${status}\n` +
     `Command: ${job.command}\nLog: ${job.log}\n` + (lines.length
-    ? `Last ${lines.length === 1 ? "line" : lines.length + " lines"}:\n<untrusted-job-output>\n${output}\n</untrusted-job-output>` : "No output.");
+    ? `Last ${lines.length === 1 ? "line" : lines.length + " lines"}${omitted ? " (earlier output left out, see the log)" : ""}:\n<untrusted-job-output>\n${output}\n</untrusted-job-output>` : "No output.");
   return { content, details };
 }
 
