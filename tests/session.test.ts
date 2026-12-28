@@ -71,11 +71,11 @@ async function setup(t: TestContext) {
     };
   }
   connect();
-  let cli: string | undefined;
+  let socket: string | undefined;
   t.after(async () => {
     await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
     session.dispose();
-    await rm(dirname(cli ?? join(dir, "cli")), { recursive: true, force: true });
+    await rm(dirname(socket ?? join(dir, "ipc")), { recursive: true, force: true });
     await rm(dir, { recursive: true, force: true });
   });
   const results = () => session.sessionManager.getBranch().flatMap(entry =>
@@ -84,12 +84,16 @@ async function setup(t: TestContext) {
   const unsubscribe = session.subscribe(event => { if (event.type === "agent_start") prompt = session.systemPrompt; });
   await session.prompt("hello");
   unsubscribe();
-  cli = /node '([^']+\/cli)' run/.exec(prompt)?.[1];
-  assert.ok(cli && existsSync(cli), "expected the CLI in the system prompt");
+  const cli = /node '([^']+\/pi-job\.cjs)' run/.exec(prompt)?.[1];
+  assert.ok(cli, "expected the CLI in the system prompt");
+  const id = session.sessionManager.getSessionId();
+  socket = process.env["PI_JOB_CLI_" + Buffer.from(id).toString("hex")];
+  assert.ok(socket && existsSync(socket));
   requests.length = 0;
   settledBusy = [];
-  const run = (command: string) => promisify(execFile)(process.execPath, [cli!, "run", command], { cwd: dir });
-  return { dir, session, cli: cli!, run, script, connect, requests, results, errors, busy, settledBusy: () => settledBusy };
+  const run = (command: string) => promisify(execFile)(process.execPath, [cli, "run", command],
+    { cwd: dir, env: { ...process.env, PI_SESSION_ID: id } });
+  return { dir, session, cli, socket, prompt, run, script, connect, requests, results, errors, busy, settledBusy: () => settledBusy };
 }
 
 test("an agent can end its turn with a job running, then gets woken once", { timeout: 20000 }, async t => {
@@ -190,22 +194,28 @@ test("Esc aborts the agent but not its job; results lost from the queue are stil
   assert.match(s.results()[2], /#1 ended: exit 0[^]*survived/);
 });
 
-test("jobs survive a reload, keep their CLI, and wake the same session", { timeout: 20000 }, async t => {
+test("jobs survive a reload, keep their CLI and prompt, and wake the same session", { timeout: 20000 }, async t => {
   const s = await setup(t);
   await s.run("sleep 1; echo done");
+  // Versions up to 0.4.0 did not publish the socket.
+  for (const name of Object.keys(process.env)) if (process.env[name] === s.socket) delete process.env[name];
   await s.session.reload();
   s.connect();
-  assert.ok(existsSync(s.cli));
+  const prompts: string[] = [];
+  s.session.subscribe(event => { if (event.type === "agent_start") prompts.push(s.session.systemPrompt); });
+  assert.ok(existsSync(s.socket));
   assert.equal(s.busy(), true);
   assert.match((await s.run("true")).stdout, /Job #2 started/);
   await until(() => s.results().length === 2);
   await s.session.waitForIdle();
+  assert.deepEqual(prompts, [s.prompt, s.prompt]);
   assert.equal(s.busy(), false);
   assert.deepEqual(s.errors, []);
 });
 
 test("a result reaches only the session that started the job", { timeout: 20000 }, async t => {
   const [a, b] = [await setup(t), await setup(t)];
+  assert.equal(a.cli, b.cli);
   await a.run("sleep 0.3; echo for-a");
   await b.run("echo for-b");
   await until(() => a.results().length && b.results().length);
@@ -221,7 +231,7 @@ test("switching sessions stops jobs instead of waking the next one", { timeout: 
   await s.session.extensionRunner.emit({ type: "session_shutdown", reason: "new" });
   await s.session.extensionRunner.emit({ type: "session_start", reason: "new" });
   assert.equal(s.busy(), false);
-  assert.equal(existsSync(s.cli), false);
+  assert.equal(existsSync(s.socket), false);
   await sleep(800);
   assert.equal(existsSync(join(s.dir, "late")), false);
   assert.deepEqual([s.results(), s.requests], [[], []]);
@@ -232,11 +242,11 @@ test("a reload that removes the extension stops its jobs", { timeout: 20000 }, a
   await s.run("sleep 60");
   t.mock.timers.enable({ apis: ["setTimeout"] });
   await s.session.extensionRunner.emit({ type: "session_shutdown", reason: "reload" });
-  assert.ok(existsSync(s.cli));
+  assert.ok(existsSync(s.socket));
   await assert.rejects(s.run("true"), /Pi is reloading/);
   t.mock.timers.tick(300_000);
   t.mock.timers.reset();
-  assert.equal(existsSync(s.cli), false);
+  assert.equal(existsSync(s.socket), false);
   await s.session.extensionRunner.emit({ type: "session_start", reason: "reload" });
   assert.equal(s.busy(), false, "a late instance starts afresh");
 });
@@ -246,8 +256,8 @@ test("quitting stops jobs and closes the CLI but keeps the logs", { timeout: 200
   await s.run("echo started; sleep 60; touch late");
   await sleep(100);
   await s.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
-  assert.equal(existsSync(s.cli), false);
-  const log = join(dirname(s.cli), "1.log");
+  assert.equal(existsSync(s.socket), false);
+  const log = join(dirname(s.socket), "1.log");
   assert.ok(existsSync(log));
   assert.deepEqual(s.results(), []);
 });
