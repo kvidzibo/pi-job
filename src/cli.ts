@@ -36,7 +36,9 @@ export function parse({ argv, cwd, env }: { argv: string[]; cwd: string; env: No
 
 // The prompt only names this packaged script, so it stays identical across
 // reloads and resumes. Shell commands inherit the private address instead.
-const file = fileURLToPath(new URL("./pi-job.cjs", import.meta.url));
+export const cliFile = fileURLToPath(new URL("./pi-job.cjs", import.meta.url));
+
+export const cliVariable = (sessionId: string) => "PI_JOB_CLI_" + Buffer.from(sessionId).toString("hex");
 
 /** A private directory with the CLI socket and the job logs. */
 export function sessionDir() {
@@ -46,7 +48,7 @@ export function sessionDir() {
 }
 
 export async function openCli(dir: string, sessionId: string, execute: (command: Command) => Promise<string>) {
-  const variable = "PI_JOB_CLI_" + Buffer.from(sessionId).toString("hex");
+  const variable = cliVariable(sessionId);
   const address = join(dir, "ipc");
   const sockets = new Set<Socket>();
   const server = createServer(socket => {
@@ -79,5 +81,5 @@ export async function openCli(dir: string, sessionId: string, execute: (command:
   await once(server, "listening");
   server.unref();
   process.env[variable] = address;
-  return { file, close };
+  return { close };
 }

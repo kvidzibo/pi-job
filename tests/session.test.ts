@@ -197,6 +197,8 @@ test("Esc aborts the agent but not its job; results lost from the queue are stil
 test("jobs survive a reload, keep their CLI and prompt, and wake the same session", { timeout: 20000 }, async t => {
   const s = await setup(t);
   await s.run("sleep 1; echo done");
+  // Versions up to 0.4.0 did not publish the socket.
+  for (const name of Object.keys(process.env)) if (process.env[name] === s.socket) delete process.env[name];
   await s.session.reload();
   s.connect();
   const prompts: string[] = [];

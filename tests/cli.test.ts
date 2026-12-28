@@ -5,7 +5,7 @@ import { existsSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import test from "node:test";
 import { promisify } from "node:util";
-import { openCli, parse, sessionDir, type Command } from "../src/cli.ts";
+import { cliFile, openCli, parse, sessionDir, type Command } from "../src/cli.ts";
 
 const run = (...argv: string[]) => parse({ argv, cwd: "/", env: {} });
 
@@ -32,7 +32,7 @@ test("the private CLI passes on its directory and environment, and closes with i
     return "started";
   });
   const cwd = realpathSync(tmpdir());
-  const invoke = (...args: string[]) => promisify(execFile)(process.execPath, [cli.file, ...args],
+  const invoke = (...args: string[]) => promisify(execFile)(process.execPath, [cliFile, ...args],
     { cwd, env: { ...process.env, PI_SESSION_ID: "parent.test", FIXTURE: "é\n1" }, timeout: 5000 });
   assert.equal((await invoke("run", "echo 'hi'\n")).stdout, "started\n");
   const [command] = commands;
