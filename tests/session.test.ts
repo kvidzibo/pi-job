@@ -225,6 +225,62 @@ test("a result reaches only the session that started the job", { timeout: 20000 
   assert.deepEqual([a, b].map(s => s.requests.length), [1, 1]);
 });
 
+/** Makes Pi fail to start its next turn. */
+function failOnce(s: Awaited<ReturnType<typeof setup>>) {
+  const host = s.session as unknown as { _prepareRun(trigger: unknown): Promise<unknown> };
+  const prepare = host._prepareRun;
+  const failed = { yet: false };
+  host._prepareRun = async () => {
+    host._prepareRun = prepare;
+    failed.yet = true;
+    throw new Error("no turn");
+  };
+  return failed;
+}
+
+test("a wake-up that failed is retried, and later results still arrive", { timeout: 20000 }, async t => {
+  const s = await setup(t);
+  const failed = failOnce(s);
+  const log = /^Log: (.*)$/m.exec((await s.run("echo first")).stdout)![1];
+  await until(() => failed.yet);
+  await s.run("echo second");
+  await sleep(500);
+  assert.deepEqual([s.results(), s.busy()], [[], true]);
+  await until(() => s.results().length === 2);
+  await s.session.waitForIdle();
+  await sleep(200);
+  assert.deepEqual(s.results().map(text => /#\d ended/.exec(text)?.[0]), ["#1 ended", "#2 ended"]);
+  assert.equal(s.busy(), false);
+  assert.deepEqual(s.errors, ["no turn"]);
+  assert.match(readFileSync(join(dirname(log), "pi-job.log"), "utf8"), /^\S+ Pi failed to start a turn for job #1\..*\n$/);
+});
+
+test("a run started after a failed wake-up gets the result", { timeout: 20000 }, async t => {
+  const s = await setup(t);
+  const failed = failOnce(s);
+  await s.run("echo first");
+  await until(() => failed.yet && s.errors.length);
+  s.script(bash("true"), say("done"));
+  await s.session.prompt("go on");
+  assert.match(s.requests[1], /#1 ended: exit 0/);
+  await sleep(200);
+  assert.deepEqual([s.results().length, s.requests.length, s.busy()], [1, 2, false]);
+});
+
+test("a result whose wake-up failed is recorded when the session closes, and the next session still wakes", { timeout: 20000 }, async t => {
+  const s = await setup(t);
+  const failed = failOnce(s);
+  await s.run("echo first");
+  await until(() => failed.yet && s.errors.length);
+  await s.session.extensionRunner.emit({ type: "session_shutdown", reason: "new" });
+  assert.deepEqual([s.results().length, s.requests.length], [1, 0]);
+  await s.session.extensionRunner.emit({ type: "session_start", reason: "new" });
+  await s.run("echo second");
+  await until(() => s.requests.length);
+  await s.session.waitForIdle();
+  assert.deepEqual(s.results().map(text => /echo \w+/.exec(text)?.[0]), ["echo first", "echo second"]);
+});
+
 test("switching sessions stops jobs instead of waking the next one", { timeout: 20000 }, async t => {
   const s = await setup(t);
   await s.run("sleep 0.5; touch late");
@@ -234,7 +290,9 @@ test("switching sessions stops jobs instead of waking the next one", { timeout: 
   assert.equal(existsSync(s.socket), false);
   await sleep(800);
   assert.equal(existsSync(join(s.dir, "late")), false);
-  assert.deepEqual([s.results(), s.requests], [[], []]);
+  assert.deepEqual(s.requests, []);
+  assert.equal(s.results().length, 1);
+  assert.match(s.results()[0], /^Background job #1 ended: stopped when the session closed after /);
 });
 
 test("a reload that removes the extension stops its jobs", { timeout: 20000 }, async t => {
@@ -259,7 +317,9 @@ test("quitting stops jobs and closes the CLI but keeps the logs", { timeout: 200
   assert.equal(existsSync(dirname(s.socket)), false);
   const log = /^Log: (.*)$/m.exec(stdout)![1];
   assert.ok(log.startsWith(join(s.dir, ".local/state/pi-job", s.session.sessionManager.getSessionId())));
-  assert.deepEqual(s.results(), []);
+  const saved = readFileSync(s.session.sessionManager.getSessionFile()!, "utf8");
+  assert.match(saved, /Background job #1 ended: stopped when the session closed after /);
+  assert.deepEqual([s.results().length, s.requests.length], [1, 0]);
   await s.session.extensionRunner.emit({ type: "session_start", reason: "resume" });
   await s.run("echo resumed");
   assert.equal(readFileSync(log, "utf8"), "started\n");

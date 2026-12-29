@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { defaultBar, readBar, type BarItem } from "./bar.ts";
 import { maxMinutes } from "./jobs.ts";
@@ -13,10 +14,10 @@ export const defaults: Settings = { timeoutMinutes: 60, quietMinutes: 20, logLin
 
 const path = () => join(getAgentDir(), "pi-job.json");
 
-async function read(): Promise<Record<string, unknown>> {
+function read(): Record<string, unknown> {
   let source;
   try {
-    source = await readFile(path(), "utf8");
+    source = readFileSync(path(), "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
     throw error;
@@ -29,7 +30,7 @@ async function read(): Promise<Record<string, unknown>> {
 }
 
 export async function loadSettings(): Promise<Settings> {
-  const raw = await read();
+  const raw = read();
   const limit = (value: unknown, max: number, fallback: number) =>
     Number.isInteger(value) && Number(value) >= 1 && Number(value) <= max ? Number(value) : fallback;
   return {
@@ -41,12 +42,30 @@ export async function loadSettings(): Promise<Settings> {
   };
 }
 
+/** Keeps other Pi processes from saving until `rmdirSync` removes the returned folder. */
+async function lock() {
+  const dir = path() + ".lock";
+  for (const end = performance.now() + 3000; performance.now() < end; await sleep(20)) {
+    try {
+      mkdirSync(dir, { mode: 0o700 });
+      return dir;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
+  // Removing it here could delete a lock another Pi has just taken.
+  throw new Error(`Settings not saved: pi-job.json is locked. If no other Pi is saving, delete ${dir}.`);
+}
+
 export async function saveSettings(patch: Partial<Settings>) {
   const temp = path() + "." + randomUUID();
+  const dir = await lock();
+  // Synchronous, so quitting Pi can't leave the lock behind.
   try {
-    await writeFile(temp, JSON.stringify({ ...await read(), ...patch }, null, 2) + "\n", { mode: 0o600 });
-    await rename(temp, path());
+    writeFileSync(temp, JSON.stringify({ ...read(), ...patch }, null, 2) + "\n", { mode: 0o600 });
+    renameSync(temp, path());
   } finally {
-    await rm(temp, { force: true });
+    rmdirSync(dir);
+    rmSync(temp, { force: true });
   }
 }
