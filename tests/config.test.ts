@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -38,16 +38,17 @@ test("settings fall back per field, keep unknown fields, and never replace a bro
   assert.equal(await readFile(file, "utf8"), "{broken");
 });
 
-test("Pi processes saving at once keep each other's settings, even after one crashed", { timeout: 20000 }, async t => {
+test("Pi processes saving at once keep each other's settings, and never take over a lock", { timeout: 20000 }, async t => {
   const { dir, file } = await setup(t);
-  await mkdir(file + ".lock");
-  await utimes(file + ".lock", 0, 0);
   const config = new URL("../src/config.ts", import.meta.url).href;
   const names = ["a", "b", "c", "d"];
   await Promise.all(names.map(name => promisify(execFile)(process.execPath, ["--input-type=module", "-e",
     `import { saveSettings } from "${config}"; for (let i = 1; i <= 25; i++) await saveSettings({ ["${name}" + i]: i });`])));
   assert.equal(Object.keys(JSON.parse(await readFile(file, "utf8"))).length, 100);
   assert.deepEqual(await readdir(dir), ["pi-job.json"]);
+  await mkdir(file + ".lock");
+  await assert.rejects(saveSettings({ logLines: 10 }), /pi-job\.json is locked/);
+  assert.deepEqual(await readdir(dir), ["pi-job.json", "pi-job.json.lock"]);
 });
 
 test("a saved bar keeps its order, and an invalid one falls back", () => {

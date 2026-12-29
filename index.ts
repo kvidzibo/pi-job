@@ -238,6 +238,8 @@ export default function piJob(pi: ExtensionAPI) {
   pi.on("session_shutdown", async ({ reason }, current) => {
     const closing = session;
     session = undefined;
+    sent = undefined;
+    retryDelay = minRetryDelay;
     updateMonitor();
     clearTimeout(retry);
     bar?.clear();
@@ -299,6 +301,7 @@ export default function piJob(pi: ExtensionAPI) {
       // Esc cleared the queue. Record finished jobs without restarting the agent.
       for (const job of unseen.splice(0)) send(job, false);
       sent = undefined;
+      retryDelay = minRetryDelay;
     } else if (sent.queued) {
       wake(sent.job);
     }

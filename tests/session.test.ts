@@ -267,6 +267,20 @@ test("a run started after a failed wake-up gets the result", { timeout: 20000 },
   assert.deepEqual([s.results().length, s.requests.length, s.busy()], [1, 2, false]);
 });
 
+test("a result whose wake-up failed is recorded when the session closes, and the next session still wakes", { timeout: 20000 }, async t => {
+  const s = await setup(t);
+  const failed = failOnce(s);
+  await s.run("echo first");
+  await until(() => failed.yet && s.errors.length);
+  await s.session.extensionRunner.emit({ type: "session_shutdown", reason: "new" });
+  assert.deepEqual([s.results().length, s.requests.length], [1, 0]);
+  await s.session.extensionRunner.emit({ type: "session_start", reason: "new" });
+  await s.run("echo second");
+  await until(() => s.requests.length);
+  await s.session.waitForIdle();
+  assert.deepEqual(s.results().map(text => /echo \w+/.exec(text)?.[0]), ["echo first", "echo second"]);
+});
+
 test("switching sessions stops jobs instead of waking the next one", { timeout: 20000 }, async t => {
   const s = await setup(t);
   await s.run("sleep 0.5; touch late");
