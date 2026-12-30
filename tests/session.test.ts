@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
 import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import piJob from "../index.ts";
+import { limits } from "../src/limits.cjs";
 
 type Reply = (signal?: AbortSignal) => Promise<AssistantMessage["content"]>;
 const say = (text: string): Reply => async () => [{ type: "text", text }];
@@ -210,6 +211,20 @@ test("jobs survive a reload, keep their CLI and prompt, and wake the same sessio
   await s.session.waitForIdle();
   assert.deepEqual(prompts, [s.prompt, s.prompt]);
   assert.equal(s.busy(), false);
+  assert.deepEqual(s.errors, []);
+});
+
+test("a job keeps the CPU limits of the shell that started it", { timeout: 20000 }, async t => {
+  const s = await setup(t);
+  const { nice, cpus } = limits();
+  const cpu = cpus?.split(/[,-]/)[0];
+  const read = `nice${cpu ? "; taskset -cp $$" : ""}`;
+  s.script(bash(`renice -n ${nice + 1} -p $$; ${cpu ? `taskset -cp ${cpu} $$;` : ""} node '${s.cli}' run --description Test '${read}'`), say("waiting"), say("done"));
+  await s.session.prompt("build");
+  await until(() => s.results().length === 1);
+  await s.session.waitForIdle();
+  assert.match(s.results()[0], new RegExp(`^\\s*${nice + 1}$`, "m"));
+  if (cpu) assert.match(s.results()[0], new RegExp(`affinity list: ${cpu}$`, "m"));
   assert.deepEqual(s.errors, []);
 });
 

@@ -1,12 +1,13 @@
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { once } from "node:events";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { getShellConfig } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
+import { limits, type Limits } from "./limits.cjs";
 
-export interface Request { command: string; description?: string; cwd: string; env?: NodeJS.ProcessEnv; minutes: number }
+export interface Request { command: string; description?: string; cwd: string; env?: NodeJS.ProcessEnv; minutes: number; limiter?: string[] }
 
 // "agent" cancellations are answered directly, so they don't wake the agent.
 type Stop = "agent" | "user" | "limit" | "session";
@@ -158,6 +159,21 @@ async function terminate(pid: number, grace: number) {
   await gone(1000);
 }
 
+/** The start of a command line that gives a job the limits of the shell that started
+ * it. Pi starts the job itself, so the job would otherwise get Pi's own limits. */
+export function limiter(wanted?: Limits): string[] {
+  const own = limits();
+  // The job's PATH may not have these tools.
+  const tool = (name: string, ...args: string[]) => {
+    const file = (process.env.PATH ?? "").split(":").map(dir => join(dir, name)).find(existsSync);
+    return file ? [file, ...args] : [];
+  };
+  return !wanted ? [] : [
+    ...wanted.nice > own.nice ? tool("nice", "-n", String(wanted.nice - own.nice)) : [],
+    ...wanted.cpus && wanted.cpus !== own.cpus ? tool("taskset", "-c", wanted.cpus) : [],
+  ];
+}
+
 /** Outlives a reload: the next extension instance takes over the callbacks. */
 export class Jobs {
   readonly #running = new Map<number, Running>();
@@ -180,7 +196,7 @@ export class Jobs {
   get running() { return [...this.#running.values()].map(({ job }) => job); }
   get started() { return this.#lastId > 0; }
 
-  async start({ command, description, cwd, env, minutes }: Request) {
+  async start({ command, description, cwd, env, minutes, limiter = [] }: Request) {
     const id = ++this.#lastId;
     const log = join(this.#dir, id + ".log");
     const fd = openSync(log, "wx", 0o600);
@@ -188,7 +204,8 @@ export class Jobs {
     try {
       const { shell, args } = getShellConfig();
       // A new session, so aborting the agent's shell command can't reach it.
-      child = spawn(shell, [...args, command], { cwd, env, detached: true, stdio: ["ignore", fd, fd] });
+      const [file, ...rest] = [...limiter, shell, ...args, command];
+      child = spawn(file, rest, { cwd, env, detached: true, stdio: ["ignore", fd, fd] });
       const exited = once(child, "exit").catch(() => []);
       await once(child, "spawn");
       const job: Job = { id, command: redact(command, env), description, log, minutes, startedAt: performance.now() };

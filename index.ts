@@ -7,7 +7,7 @@ import { card } from "./src/card.ts";
 import { cliFile, cliVariable, openCli, sessionDir, usage, type Command } from "./src/cli.ts";
 import { defaults, loadSettings, saveSettings, type Settings } from "./src/config.ts";
 import { footer } from "./src/footer.ts";
-import { Jobs, clock, elapsed, nextReminder, outcome, trackFinished, type Job } from "./src/jobs.ts";
+import { Jobs, clock, elapsed, limiter, nextReminder, outcome, trackFinished, type Job } from "./src/jobs.ts";
 import { createLogDir, deleteOldLogs, linkSocket } from "./src/logs.ts";
 import { menu } from "./src/menu.ts";
 import { renderReport, report } from "./src/message.ts";
@@ -64,7 +64,9 @@ async function open(sessionId: string): Promise<Session> {
     }
     if (session.unclaimed) throw new Error("Pi is reloading. Try again.");
     const { minutes = session.settings.timeoutMinutes } = command;
-    const job = await jobs.start({ ...command, minutes });
+    const limits = limiter(command.limits);
+    const job = await jobs.start({ ...command, minutes, limiter: limits });
+    if (limits.length) note(session, `Job #${job.id} runs under ${limits.join(" ")}`);
     return `Job #${job.id} started. Time limit: ${minutes} min.\nLog: ${job.log}\nYou will be woken when it ends. Don't poll.`;
   };
   try {

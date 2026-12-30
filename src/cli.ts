@@ -5,8 +5,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { maxMinutes, plain, redact, shorten } from "./jobs.ts";
+import type { Limits } from "./limits.cjs";
 
-export type Command = { op: "run"; command: string; description?: string; minutes?: number; cwd: string; env: NodeJS.ProcessEnv } |
+interface Origin { cwd: string; env: NodeJS.ProcessEnv; limits?: Limits }
+
+export type Command = { op: "run"; command: string; description?: string; minutes?: number } & Origin |
   { op: "cancel"; id: number };
 
 /** `words` is the description's limit. With 0, jobs have none. */
@@ -17,7 +20,7 @@ function describe(text: string, limit: number, env: NodeJS.ProcessEnv) {
   return shorten(words.slice(0, limit).join(" ") + (words.length > limit ? "…" : ""));
 }
 
-export function parse({ argv, cwd, env }: { argv: string[]; cwd: string; env: NodeJS.ProcessEnv }, words: number): Command {
+export function parse({ argv, ...origin }: { argv: string[] } & Origin, words: number): Command {
   const invalid = new Error("Usage: pi-job " + usage(words));
   const [op, ...args] = argv;
   if (op === "cancel" && args.length === 1 && /^#?[1-9]\d{0,8}$/.test(args[0])) {
@@ -41,9 +44,9 @@ export function parse({ argv, cwd, env }: { argv: string[]; cwd: string; env: No
   // that the job list and transcript would then show.
   if (args.length > 1) throw new Error(words
     ? "Pass TEXT and COMMAND as separate single-quoted arguments." : "Pass COMMAND as one single-quoted argument.");
-  const description = words && text ? describe(text, words, env) : undefined;
+  const description = words && text ? describe(text, words, origin.env) : undefined;
   if (!args[0]?.trim() || (words && !description)) throw invalid;
-  return { op, command: args[0], description, minutes, cwd, env };
+  return { op, command: args[0], description, minutes, ...origin };
 }
 
 // The prompt only names this packaged script, so it stays identical across

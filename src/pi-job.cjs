@@ -1,5 +1,6 @@
 // Pi gives shell commands their session ID and the address of its private socket.
 const { connect } = require("node:net");
+const { limits } = require("./limits.cjs");
 
 function fail(message) {
   console.error(message);
@@ -13,7 +14,7 @@ if (!address) {
 }
 
 const socket = connect(address, () => {
-  socket.write(JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env: process.env }) + "\n");
+  socket.write(JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env: process.env, limits: limits() }) + "\n");
 });
 let response = "";
 socket.setEncoding("utf8");
