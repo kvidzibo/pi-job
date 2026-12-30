@@ -124,7 +124,8 @@ pi.events.emit("delegate:query-busy", { reply: (value: boolean) => { busy ||= va
 ```
 
 The reply is synchronous. It is `true` while jobs run and until the agent has
-received their results.
+received their results. While a job runs, pi-job also passes `"job"` as a second
+argument, so a tab indicator can tell a running job from a working agent.
 
 pi-job is off in print mode and in child agents (`PI_SUBAGENT_DEPTH` of 1 or
 more), which exit with their turn.

@@ -182,10 +182,13 @@ export default function piJob(pi: ExtensionAPI) {
     const { selectedTools, reply } = data as { selectedTools: readonly string[]; reply(value: object): void };
     if (session && selectedTools.includes("bash")) reply({ path, section, content: guidance(session) });
   });
-  // Tell completion alerts that the agent will be woken again.
+  // Tell completion alerts that the agent will be woken again, and tab indicators
+  // whether a job is still running or only its result is on the way.
   pi.events.on("delegate:query-busy", data => {
     const reply = (data as { reply?: unknown } | undefined)?.reply;
-    if (session && typeof reply === "function") reply(session.jobs.running.length + session.jobs.unseen.length > 0);
+    if (!session || typeof reply !== "function") return;
+    const { running, unseen } = session.jobs;
+    reply(running.length + unseen.length > 0, running.length ? "job" : undefined);
   });
 
   const handoff = Symbol.for("@kvidzibo/pi-job/session-v1");

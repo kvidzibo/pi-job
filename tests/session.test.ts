@@ -34,10 +34,10 @@ async function setup(t: TestContext) {
   } } }));
   const settingsManager = SettingsManager.inMemory({ defaultProvider: "fixture", defaultModel: "model" });
   let events!: ExtensionAPI["events"];
-  let settledBusy: boolean[] = [];
+  let settledBusy: (boolean | string)[] = [];
   const busy = () => {
-    let result = false;
-    events.emit("delegate:query-busy", { reply: (value: boolean) => { result ||= value; } });
+    let result: boolean | string = false;
+    events.emit("delegate:query-busy", { reply: (value: boolean, kind?: string) => { result = kind ?? value; } });
     return result;
   };
   const resourceLoader = new DefaultResourceLoader({ cwd: dir, agentDir: dir, settingsManager,
@@ -101,13 +101,13 @@ test("an agent can end its turn with a job running, then gets woken once", { tim
   s.script(bash(`node '${s.cli}' run 'sleep 0.8; echo built; exit 2'`), say("waiting"), say("fixed"));
   await s.session.prompt("build");
   assert.match(s.requests[1], /Job #1 started\. Time limit: 60 min/);
-  assert.deepEqual(s.settledBusy(), [true], "alerts must wait for the job");
+  assert.deepEqual(s.settledBusy(), ["job"], "alerts must wait for the job");
   assert.deepEqual(s.results(), []);
   await until(() => s.requests.length === 3);
   await s.session.waitForIdle();
   assert.match(s.requests[2], /Background job #1 ended: exit 2 after 0:0\d.*built/);
   assert.equal(s.results().length, 1);
-  assert.deepEqual(s.settledBusy(), [true, false]);
+  assert.deepEqual(s.settledBusy(), ["job", false]);
   assert.deepEqual(s.errors, []);
 });
 
@@ -135,7 +135,7 @@ test("a quiet job wakes an idle agent once across reload and still reports compl
   await until(() => s.requests.length === 1);
   await s.session.waitForIdle();
   assert.match(s.requests[0], /job #1 has been running for .*no new output for 21:0\d.*building/);
-  assert.equal(s.busy(), true);
+  assert.equal(s.busy(), "job");
   await s.session.reload();
   s.connect();
   advance(22);
@@ -188,7 +188,7 @@ test("Esc aborts the agent but not its job; results lost from the queue are stil
   await prompt;
   assert.deepEqual(s.results().map(text => /#\d ended: exit 0/.exec(text)?.[0]).sort(), ["#2 ended: exit 0", "#3 ended: exit 0"]);
   assert.equal(s.requests.length, 1, "Esc must not restart the agent");
-  assert.equal(s.busy(), true);
+  assert.equal(s.busy(), "job");
   await until(() => s.requests.length === 2);
   await s.session.waitForIdle();
   assert.match(s.results()[2], /#1 ended: exit 0[^]*survived/);
@@ -204,7 +204,7 @@ test("jobs survive a reload, keep their CLI and prompt, and wake the same sessio
   const prompts: string[] = [];
   s.session.subscribe(event => { if (event.type === "agent_start") prompts.push(s.session.systemPrompt); });
   assert.ok(existsSync(s.socket));
-  assert.equal(s.busy(), true);
+  assert.equal(s.busy(), "job");
   assert.match((await s.run("true")).stdout, /Job #2 started/);
   await until(() => s.results().length === 2);
   await s.session.waitForIdle();
