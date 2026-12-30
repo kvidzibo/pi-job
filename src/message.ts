@@ -2,13 +2,13 @@ import type { MessageRenderer, ThemeColor } from "@earendil-works/pi-coding-agen
 import { Box, Text } from "@earendil-works/pi-tui";
 import { clock, elapsed, outcome, readTail, result, shorten, type Job } from "./jobs.ts";
 
-interface Details { id: number; command: string; log: string; outcome: string; duration: string; ok: boolean; stopped: boolean; running?: boolean; lines: string[] }
+interface Details { id: number; command: string; description?: string; log: string; outcome: string; duration: string; ok: boolean; stopped: boolean; running?: boolean; lines: string[] }
 
 export function report(job: Job, count: number, quiet?: number) {
   const { lines: full, omitted } = readTail(job.log, count);
   const lines = full.map(line => shorten(line));
   const running = quiet !== undefined;
-  const details: Details = { id: job.id, command: job.command, log: job.log, running,
+  const details: Details = { id: job.id, command: job.command, description: job.description, log: job.log, running,
     outcome: running ? `no new output for ${clock(quiet)}` : outcome(job),
     duration: clock(elapsed(job)), ok: result(job) === "completed", stopped: result(job) === "stopped", lines };
   // The last line often holds the whole result, such as a JSON summary.
@@ -32,7 +32,8 @@ export const renderReport: MessageRenderer<Details> = ({ details }, { expanded, 
   box.addChild(new Text([
     theme.fg("customMessageLabel", theme.bold("[pi-job]")) + "  " + theme.fg("text", theme.bold("#" + details.id)) + "  " +
       theme.fg(color, `${icon} ${details.outcome}`) + theme.fg("dim", "  ·  ") + theme.fg("text", details.running ? `running ${details.duration}` : details.duration),
-    theme.fg("text", "$ " + details.command),
+    ...(details.description ? [theme.fg("text", details.description)] : []),
+    theme.fg(details.description ? "muted" : "text", "$ " + details.command),
     "",
     ...shown.map(line => theme.fg("muted", line)),
     theme.fg("dim", details.log),

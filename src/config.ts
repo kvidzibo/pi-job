@@ -9,8 +9,8 @@ import { maxMinutes } from "./jobs.ts";
 export const views = ["mixed", "compact", "detailed"] as const;
 export type View = typeof views[number];
 
-export interface Settings { timeoutMinutes: number; quietMinutes: number; logLines: number; jobList: View; bottomBar: BarItem[] }
-export const defaults: Settings = { timeoutMinutes: 60, quietMinutes: 20, logLines: 20, jobList: "mixed", bottomBar: defaultBar };
+export interface Settings { timeoutMinutes: number; quietMinutes: number; logLines: number; descriptionWords: number; jobList: View; bottomBar: BarItem[] }
+export const defaults: Settings = { timeoutMinutes: 60, quietMinutes: 20, logLines: 20, descriptionWords: 20, jobList: "mixed", bottomBar: defaultBar };
 
 const path = () => join(getAgentDir(), "pi-job.json");
 
@@ -37,6 +37,7 @@ export async function loadSettings(): Promise<Settings> {
     timeoutMinutes: limit(raw.timeoutMinutes, maxMinutes, defaults.timeoutMinutes),
     quietMinutes: raw.quietMinutes === 0 ? 0 : limit(raw.quietMinutes, maxMinutes, defaults.quietMinutes),
     logLines: limit(raw.logLines, 200, defaults.logLines),
+    descriptionWords: raw.descriptionWords === 0 ? 0 : limit(raw.descriptionWords, 100, defaults.descriptionWords),
     jobList: views.find(view => view === raw.jobList) ?? defaults.jobList,
     bottomBar: readBar(raw.bottomBar),
   };
