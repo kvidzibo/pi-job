@@ -91,14 +91,14 @@ async function setup(t: TestContext) {
   assert.ok(socket && existsSync(socket));
   requests.length = 0;
   settledBusy = [];
-  const run = (command: string) => promisify(execFile)(process.execPath, [cli, "run", command],
+  const run = (command: string) => promisify(execFile)(process.execPath, [cli, "run", "--description", "Test job", command],
     { cwd: dir, env: { ...process.env, PI_SESSION_ID: id } });
   return { dir, session, cli, socket, prompt, run, script, connect, requests, results, errors, busy, settledBusy: () => settledBusy };
 }
 
 test("an agent can end its turn with a job running, then gets woken once", { timeout: 20000 }, async t => {
   const s = await setup(t);
-  s.script(bash(`node '${s.cli}' run 'sleep 0.8; echo built; exit 2'`), say("waiting"), say("fixed"));
+  s.script(bash(`node '${s.cli}' run --description Test 'sleep 0.8; echo built; exit 2'`), say("waiting"), say("fixed"));
   await s.session.prompt("build");
   assert.match(s.requests[1], /Job #1 started\. Time limit: 60 min/);
   assert.deepEqual(s.settledBusy(), [true], "alerts must wait for the job");
@@ -168,7 +168,7 @@ test("a busy agent gets a quiet reminder at the next turn boundary", { timeout: 
 
 test("a busy agent gets every result after its current tool calls", { timeout: 20000 }, async t => {
   const s = await setup(t);
-  s.script(bash(`node '${s.cli}' run 'echo one'; node '${s.cli}' run 'echo two'; sleep 0.6`), say("saw it"));
+  s.script(bash(`node '${s.cli}' run --description Test 'echo one'; node '${s.cli}' run --description Test 'echo two'; sleep 0.6`), say("saw it"));
   await s.session.prompt("go");
   await s.session.waitForIdle();
   await until(() => s.results().length === 2);
@@ -179,7 +179,7 @@ test("a busy agent gets every result after its current tool calls", { timeout: 2
 
 test("Esc aborts the agent but not its job; results lost from the queue are still recorded", { timeout: 20000 }, async t => {
   const s = await setup(t);
-  s.script(bash(`node '${s.cli}' run 'sleep 1.2; echo survived'; node '${s.cli}' run 'echo quick'; node '${s.cli}' run 'echo quick'; sleep 30`));
+  s.script(bash(`node '${s.cli}' run --description Test 'sleep 1.2; echo survived'; node '${s.cli}' run --description Test 'echo quick'; node '${s.cli}' run --description Test 'echo quick'; sleep 30`));
   const prompt = s.session.prompt("go");
   await until(() => s.session.agent.hasQueuedMessages());
   await sleep(100); // Let the other quick job finish too.

@@ -19,20 +19,26 @@ Start a new session or run `/reload`.
 Ask Pi to run something slow. The extension tells the agent how to start it:
 
 ```sh
-pi-job run [--timeout MINUTES] COMMAND
+pi-job run --description TEXT [--timeout MINUTES] COMMAND
 pi-job cancel ID
 ```
 
 `pi-job` stands for the packaged script shown to the agent, so nothing is
 added to your PATH. `run` returns a job ID and log path immediately. The command
-keeps the directory and environment it was started from. Pass it as one
-single-quoted argument: the job's own shell handles pipes, `&&` and variables.
-Whatever it leaves running in the background is stopped when it exits, except
-daemons that start their own session. On macOS, that also applies to background
-jobs started with `set -m`.
+keeps the directory and environment it was started from. Pass the description
+and the command as separate single-quoted arguments: the job's own shell handles
+pipes, `&&` and variables. Whatever it leaves running in the background is
+stopped when it exits, except daemons that start their own session. On macOS,
+that also applies to background jobs started with `set -m`.
 
-Pi shows the command in the chat. Values of environment variables that look like
-secrets (`*TOKEN*`, `*KEY*` and so on) are replaced with the variable's name.
+The description tells you what the job is for. It is cut to 20 words when the job
+starts. Change the limit in `/pi-job` → **Description limit (words)**, or choose
+**Off** to go back to jobs without descriptions. The agent's instructions follow
+the setting from its next run.
+
+Pi shows the description and command in the chat. Values of environment variables
+that look like secrets (`*TOKEN*`, `*KEY*` and so on) are replaced with the
+variable's name.
 
 When a job ends, the agent gets its exit status, duration, log path and last log
 lines. The last line can have up to 4,000 characters, the others 300. The report
@@ -80,9 +86,10 @@ row off to hide the bar.
 
 ## Job cards
 
-Each running job has a card above the prompt with its command, running time and
-latest log line. The card stays after the agent ends its turn and disappears when
-the job ends. In Pi's fullscreen mode, click **Cancel** twice to stop the job.
+Each running job has a card above the prompt with its description, command,
+running time and latest log line. The card stays after the agent ends its turn and
+disappears when the job ends. In Pi's fullscreen mode, click **Cancel** twice to
+stop the job.
 
 At most two cards show at a time, or one in a short terminal. Click **+N more
 running** to open the job list, which replaces the cards while it's open.
@@ -95,10 +102,12 @@ or PgUp/PgDn. `/pi-job list` and `/pi-job cancel ID` do the same from the keyboa
 
 Choose a view in `/pi-job` → **Job list**:
 
-- **Mixed** shows the command and latest log lines of running jobs, and one line
-  for each finished job. Failed jobs also show their last log line.
-- **Compact** shows one line per job. Click it for the log and the cancel button.
-- **Detailed** shows the command and latest log lines of every job.
+- **Mixed** shows the description, command and latest log lines of running jobs,
+  and one line with the description of each finished job. Its command is in the
+  other two views. Failed jobs also show their last log line.
+- **Compact** shows one line per job. Click it for the full description, the
+  command, the latest log lines and, while the job runs, a cancel button.
+- **Detailed** shows the description, command and latest log lines of every job.
 
 ## Settings
 
@@ -109,6 +118,7 @@ Choose a view in `/pi-job` → **Job list**:
 | `timeoutMinutes` | 60 | Used when a job sets no limit of its own |
 | `quietMinutes` | 20 | Minutes without output before a reminder; 0 disables reminders |
 | `logLines` | 20 | How much of the log the agent sees in reminders and results |
+| `descriptionWords` | 20 | The most words in a new job's description; 0 turns descriptions off |
 | `jobList` | `"mixed"` | `"mixed"`, `"compact"` or `"detailed"` |
 | `bottomBar` | every item `"short"` | Items in order, such as `{ "id": "failed", "format": "long" }` |
 
