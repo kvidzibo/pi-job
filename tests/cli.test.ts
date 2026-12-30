@@ -23,6 +23,8 @@ test("run takes one shell string and an optional time limit", () => {
 
 test("a description is required, safe to show and cut to the word limit, unless turned off", () => {
   const env = { API_TOKEN: "s3cret-value" };
+  const extra = { argv: ["run", "true"], cwd: "/", env, minutes: 0, description: "s3cret-value" };
+  assert.partialDeepStrictEqual(parse(extra, 0), { minutes: undefined, description: undefined });
   const describe = (words: number, ...argv: string[]) => parse({ argv: ["run", ...argv], cwd: "/", env }, words);
   assert.partialDeepStrictEqual(describe(3, "--timeout", "5", "--description", " Check \x1b[8ms3cret-value\n now please ", "make"),
     { command: "make", minutes: 5, description: "Check $API_TOKEN now…" });

@@ -216,14 +216,15 @@ test("jobs survive a reload, keep their CLI and prompt, and wake the same sessio
 
 test("a job keeps the CPU limits of the shell that started it", { timeout: 20000 }, async t => {
   const s = await setup(t);
-  const { nice, cpus } = limits();
+  const { nice: own, cpus } = limits();
+  const nice = Math.min(own + 1, 19);
   const cpu = cpus?.split(/[,-]/)[0];
-  const read = `nice${cpu ? "; taskset -cp $$" : ""}`;
-  s.script(bash(`renice -n ${nice + 1} -p $$; ${cpu ? `taskset -cp ${cpu} $$;` : ""} node '${s.cli}' run --description Test '${read}'`), say("waiting"), say("done"));
+  const read = `ps -o ni= -p $$${cpu ? "; taskset -cp $$" : ""}`;
+  s.script(bash(`renice -n ${nice} -p $$; ${cpu ? `taskset -cp ${cpu} $$;` : ""} node '${s.cli}' run --description Test '${read}'`), say("waiting"), say("done"));
   await s.session.prompt("build");
   await until(() => s.results().length === 1);
   await s.session.waitForIdle();
-  assert.match(s.results()[0], new RegExp(`^\\s*${nice + 1}$`, "m"));
+  assert.match(s.results()[0], new RegExp(`^\\s*${nice}\\s*$`, "m"));
   if (cpu) assert.match(s.results()[0], new RegExp(`affinity list: ${cpu}$`, "m"));
   assert.deepEqual(s.errors, []);
 });

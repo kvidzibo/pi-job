@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, existsSync, fstatSync, openSync, readSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { once } from "node:events";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { getShellConfig } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
@@ -162,16 +162,27 @@ async function terminate(pid: number, grace: number) {
 /** The start of a command line that gives a job the limits of the shell that started
  * it. Pi starts the job itself, so the job would otherwise get Pi's own limits. */
 export function limiter(wanted?: Limits): string[] {
+  if (!wanted) return [];
   const own = limits();
-  // The job's PATH may not have these tools.
-  const tool = (name: string, ...args: string[]) => {
-    const file = (process.env.PATH ?? "").split(":").map(dir => join(dir, name)).find(existsSync);
-    return file ? [file, ...args] : [];
-  };
-  return !wanted ? [] : [
-    ...wanted.nice > own.nice ? tool("nice", "-n", String(wanted.nice - own.nice)) : [],
-    ...wanted.cpus && wanted.cpus !== own.cpus ? tool("taskset", "-c", wanted.cpus) : [],
+  return [
+    ...wanted.nice !== own.nice ? [tool("nice"), "-n", String(wanted.nice - own.nice)] : [],
+    ...wanted.cpus && wanted.cpus !== own.cpus ? [tool("taskset"), "-c", wanted.cpus] : [],
   ];
+}
+
+/** Finds a program without the job's PATH and directory, which may differ from Pi's. */
+function tool(name: string) {
+  const dirs = [...(process.env.PATH ?? "").split(":").filter(isAbsolute), "/usr/bin", "/bin"];
+  const file = dirs.map(dir => join(dir, name)).find(path => {
+    try {
+      accessSync(path, constants.X_OK);
+      return statSync(path).isFile();
+    } catch {
+      return false;
+    }
+  });
+  if (!file) throw new Error(`Can't keep this shell's CPU limits: ${name} wasn't found.`);
+  return file;
 }
 
 /** Outlives a reload: the next extension instance takes over the callbacks. */

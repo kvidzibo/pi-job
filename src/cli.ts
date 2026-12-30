@@ -46,7 +46,7 @@ export function parse({ argv, ...origin }: { argv: string[] } & Origin, words: n
     ? "Pass TEXT and COMMAND as separate single-quoted arguments." : "Pass COMMAND as one single-quoted argument.");
   const description = words && text ? describe(text, words, origin.env) : undefined;
   if (!args[0]?.trim() || (words && !description)) throw invalid;
-  return { op, command: args[0], description, minutes, ...origin };
+  return { ...origin, op, command: args[0], description, minutes };
 }
 
 // The prompt only names this packaged script, so it stays identical across

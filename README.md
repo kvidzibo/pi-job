@@ -12,7 +12,8 @@ Requires Linux or macOS, Node.js 22.19+ and Pi 1.10.0+. Not yet tested on macOS.
 pi install npm:@kvidzibo/pi-job
 ```
 
-Start a new session or run `/reload`.
+Start a new session or run `/reload`. Sessions opened before version 0.8.0 need a
+restart for jobs to keep CPU limits.
 
 ## Usage
 
