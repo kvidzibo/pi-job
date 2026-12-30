@@ -12,7 +12,8 @@ Requires Linux or macOS, Node.js 22.19+ and Pi 1.10.0+. Not yet tested on macOS.
 pi install npm:@kvidzibo/pi-job
 ```
 
-Start a new session or run `/reload`.
+Start a new session or run `/reload`. Sessions opened before version 0.8.0 need a
+restart for jobs to keep CPU limits.
 
 ## Usage
 
@@ -25,7 +26,8 @@ pi-job cancel ID
 
 `pi-job` stands for the packaged script shown to the agent, so nothing is
 added to your PATH. `run` returns a job ID and log path immediately. The command
-keeps the directory and environment it was started from. Pass the description
+keeps the directory, environment, `nice` level and, on Linux, CPU affinity it was
+started from, so limits set in Pi's `shellCommandPrefix` apply. Pass the description
 and the command as separate single-quoted arguments: the job's own shell handles
 pipes, `&&` and variables. Whatever it leaves running in the background is
 stopped when it exits, except daemons that start their own session. On macOS,
