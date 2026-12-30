@@ -37,7 +37,7 @@ async function setup(t: TestContext) {
   let settledBusy: (boolean | string)[] = [];
   const busy = () => {
     let result: boolean | string = false;
-    events.emit("delegate:query-busy", { reply: (value: boolean, kind?: string) => { result = kind ?? value; } });
+    events.emit("delegate:query-busy", { reply: (value: boolean, kind?: string) => { result ||= value && (kind ?? true); } });
     return result;
   };
   const resourceLoader = new DefaultResourceLoader({ cwd: dir, agentDir: dir, settingsManager,
