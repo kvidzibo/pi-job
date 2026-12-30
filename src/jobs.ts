@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { getShellConfig } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 
-export interface Request { command: string; cwd: string; env?: NodeJS.ProcessEnv; minutes: number }
+export interface Request { command: string; description?: string; cwd: string; env?: NodeJS.ProcessEnv; minutes: number }
 
 // "agent" cancellations are answered directly, so they don't wake the agent.
 type Stop = "agent" | "user" | "limit" | "session";
@@ -14,6 +14,8 @@ type Stop = "agent" | "user" | "limit" | "session";
 export interface Job {
   id: number;
   command: string;
+  /** What the job is for, in the agent's words. */
+  description?: string;
   log: string;
   minutes: number;
   startedAt: number;
@@ -28,7 +30,7 @@ interface Running { job: Job; pid: number; done: Promise<void>; stopped?: Promis
 
 // The caller's shell may have expanded a secret into the command, which the
 // transcript would then show.
-function redact(command: string, env: NodeJS.ProcessEnv = {}) {
+export function redact(command: string, env: NodeJS.ProcessEnv = {}) {
   for (const [name, value] of Object.entries(env)) {
     if (value && value.length >= 8 && /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|KEY/i.test(name)) command = command.replaceAll(value, () => "$" + name);
   }
@@ -80,6 +82,9 @@ export function clock(ms: number) {
   const pad = (n: number) => String(n).padStart(2, "0");
   return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
+
+/** One line that can't restyle or hide parts of itself. */
+export const plain = (text: string) => stripTerminalSequences(text).replace(/\s+/g, " ").replace(/\p{Cc}/gu, "");
 
 export function shorten(line: string, limit = 300) {
   return line.length > limit ? line.slice(0, limit) + "…" : line;
@@ -175,7 +180,7 @@ export class Jobs {
   get running() { return [...this.#running.values()].map(({ job }) => job); }
   get started() { return this.#lastId > 0; }
 
-  async start({ command, cwd, env, minutes }: Request) {
+  async start({ command, description, cwd, env, minutes }: Request) {
     const id = ++this.#lastId;
     const log = join(this.#dir, id + ".log");
     const fd = openSync(log, "wx", 0o600);
@@ -186,7 +191,7 @@ export class Jobs {
       child = spawn(shell, [...args, command], { cwd, env, detached: true, stdio: ["ignore", fd, fd] });
       const exited = once(child, "exit").catch(() => []);
       await once(child, "spawn");
-      const job: Job = { id, command: redact(command, env), log, minutes, startedAt: performance.now() };
+      const job: Job = { id, command: redact(command, env), description, log, minutes, startedAt: performance.now() };
       const timer = setTimeout(() => { void this.stop(id, "limit"); }, minutes * 60_000);
       timer.unref();
       const entry: Running = { job, pid: child.pid!, done: exited.then(async ([code, signal]) => {

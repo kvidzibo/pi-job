@@ -1,7 +1,7 @@
 import { FooterComponent, type ExtensionUIContext, type ThemeColor } from "@earendil-works/pi-coding-agent";
-import { Container, isKeyRelease, matchesKey, stripTerminalSequences, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { Container, isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import type { View } from "./config.ts";
-import { clock, elapsed, outcome, result, tail, type Job, type Jobs } from "./jobs.ts";
+import { clock, elapsed, outcome, plain, result, tail, type Job, type Jobs } from "./jobs.ts";
 
 // Zero-width delimiter for hit testing. Pi Child uses U+2062 and Pi Context uses U+2063.
 export const statusMark = "\u2064";
@@ -19,8 +19,8 @@ function lastLines(job: Job, count: number, live: boolean) {
   return lines.slice(-count);
 }
 
-/** One line that can't restyle or hide parts of itself. */
-const command = (job: Job) => stripTerminalSequences(job.command).replace(/\s+/g, " ").replace(/\p{Cc}/gu, "");
+/** Dimmed when a description says what the job is for. */
+const command = (theme: Theme, job: Job) => theme.fg(job.description ? "muted" : "text", "$ " + plain(job.command));
 
 function state(job: Job, live: boolean): [ThemeColor, string] {
   if (live) return job.stop || job.endedAt !== undefined ? ["warning", "● stopping"] : ["accent", "● running"];
@@ -55,34 +55,47 @@ export function renderCard(theme: Theme, width: number, height: number, { runnin
     for (const line of lastLines(job, count, live.has(job))) row(indent + theme.fg("dim", "│ ") + theme.fg("muted", line));
   }
   /** A row that ends with the job's cancel button, if it can be cancelled. */
-  function cancellable(job: Job, left: string) {
+  function cancellable(job: Job, left: string, name = "") {
     if (!live.has(job) || job.stop || job.endedAt !== undefined) return row(left);
-    row(left, theme.fg("error", confirming === job.id ? "[ Confirm cancel ]" : "[ Cancel ]"), { op: "cancel", id: job.id });
+    row(left, theme.fg("error", `[ ${confirming === job.id ? "Confirm cancel" : "Cancel"}${name} ]`), { op: "cancel", id: job.id });
   }
   function details(job: Job) {
     const [color, word] = state(job, live.has(job));
     cancellable(job, [theme.bold("#" + job.id) + "  " + theme.fg(color, word), theme.fg("text", clock(elapsed(job))),
       live.has(job) ? theme.fg("muted", `limit ${job.minutes}m`) : why(job)].filter(Boolean).join(dot));
-    row("    " + theme.fg("text", "$ " + command(job)));
+    for (const line of job.description ? wrapTextWithAnsi(job.description, space - 4) : []) row("    " + theme.fg("text", line));
+    row("    " + command(theme, job));
     log(job, live.has(job) || result(job) === "failed" ? 2 : 1);
   }
-  function summary(job: Job, prefix = "", hit?: Pick<Hit, "op" | "id">) {
+  function summary(job: Job, prefix = "", hit?: Pick<Hit, "op" | "id">, open = false) {
     const [color, word] = state(job, live.has(job));
     const left = prefix + theme.bold(("#" + job.id).padEnd(idWidth)) + "  " + theme.fg(color, word.padEnd(12)) + " " +
       theme.fg("text", clock(elapsed(job)).padStart(7)) + "   ";
-    // Shorten the command rather than the reason.
     const reason = why(job) && "  " + why(job);
+    const text = job.description ?? plain(job.command);
+    if (open && job.description) {
+      // Continue below at the indent of the other details, which leaves more room.
+      const [first] = wrapTextWithAnsi(text, Math.max(8, space - visibleWidth(left)));
+      const lines = [left + theme.fg("text", first)];
+      const rest = text.slice(first.length).trim();
+      for (const line of rest ? wrapTextWithAnsi(rest, space - 6) : []) lines.push("      " + theme.fg("text", line));
+      if (visibleWidth(lines.at(-1) + reason) <= space) lines.push(lines.pop() + reason);
+      else lines.push("      " + why(job));
+      return lines.forEach((line, i) => row(line, "", i ? undefined : hit));
+    }
+    // Shorten the text rather than the reason.
     const room = Math.max(8, space - visibleWidth(left) - visibleWidth(reason));
-    row(left + theme.fg("text", truncateToWidth(command(job), room, "…")) + reason, "", hit);
+    row(left + theme.fg("text", truncateToWidth(text, room, "…")) + reason, "", hit);
   }
 
   for (const [i, job] of all.entries()) {
     if (view === "compact") {
       const open = expanded?.has(job.id);
-      summary(job, theme.fg("dim", open ? "▾ " : "▸ "), { op: "expand", id: job.id });
+      summary(job, theme.fg("dim", open ? "▾ " : "▸ "), { op: "expand", id: job.id }, open);
       if (!open) continue;
+      if (job.description) row("      " + command(theme, job));
       log(job, 5, "      ");
-      cancellable(job, theme.fg("dim", "      " + job.log));
+      cancellable(job, theme.fg("dim", "      " + job.log), " #" + job.id);
     } else if (view === "detailed" || live.has(job)) {
       details(job);
       if (i < all.length - 1) rule();
@@ -128,7 +141,10 @@ export function renderRunning(theme: Theme, width: number, height: number, runni
     row(theme.fg("customMessageLabel", theme.bold("[job]")) + " " + theme.fg(color, theme.bold(word.replace(/[a-z]/, c => c.toUpperCase()))) +
       dot + theme.fg("text", "#" + job.id) + dot + theme.fg("text", clock(elapsed(job))) + dot + theme.fg("muted", `limit ${job.minutes}m`),
     button && theme.fg("error", button));
-    row(theme.fg("text", "$ " + command(job)));
+    const [first, ...rest] = job.description ? wrapTextWithAnsi(job.description, space) : [];
+    if (first) row(theme.fg("text", first));
+    if (rest.length) row(theme.fg("text", rest.join(" ")));
+    row(command(theme, job));
     row(theme.fg("muted", lastLines(job, 1, true)[0] ?? "No output yet"));
     row();
   }

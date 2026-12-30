@@ -81,9 +81,33 @@ test("every view fits, lists running jobs first, and matches its hit boxes", () 
     const ids = lines.flatMap(line => /^ (?:[▸▾] )?#(\d)/.exec(line)?.[1] ?? []);
     assert.deepEqual(ids, ["5", "4", "1", "3", "2"], view);
     const buttons = hits.filter(hit => hit.op !== "expand").map(({ op, id, y, x, end }) => [op, id, stripTerminalSequences(lines[y]).slice(x, end)]);
-    assert.deepEqual(buttons, [["cancel", 4, "[ Confirm cancel ]"], ["cancel", 1, "[ Cancel ]"], ["close", 0, "Esc  close"]], view);
+    const name = (id: number) => view === "compact" ? " #" + id : "";
+    assert.deepEqual(buttons, [["cancel", 4, `[ Confirm cancel${name(4)} ]`], ["cancel", 1, `[ Cancel${name(1)} ]`], ["close", 0, "Esc  close"]], view);
     if (view === "compact") assert.equal(hits.length, 8);
     if (width >= 60) assert.ok(lines.some(line => /× failed.*exit 2/.test(line)), "a long command can't hide the reason");
+  }
+});
+
+test("a description leads in every view, and only cards cut it", () => {
+  const description = "Unit tests for the checkout fix, mainly parallel carrier quotes and stock locks, before the slower browser and Electron suites";
+  const jobs = { running: [job(4, 5, { description })], finished: [ended(2, 9, { code: 1, description })] };
+  for (const width of [30, 60, 150]) {
+    for (const view of views) {
+      const { lines, hits } = renderCard(theme, width, 60, jobs, { view, expanded: new Set([4, 2]) });
+      for (const line of lines) assert.ok(visibleWidth(line) <= width, line);
+      const text = lines.join(" ").replace(/\s+/g, " ");
+      if (view !== "mixed") assert.equal(text.split("Electron suites").length, 3, view);
+      assert.ok(lines.findIndex(line => /Unit/.test(line)) < lines.findIndex(line => /\$ npm run test/.test(line)), view);
+      if (view === "compact") {
+        const { y, x, end } = hits.find(hit => hit.op === "cancel")!;
+        assert.equal(stripTerminalSequences(lines[y]).slice(x, end), "[ Cancel #4 ]");
+        if (width > 30) assert.match(text, /Electron suites exit 1/);
+      }
+    }
+    const { lines, hits } = renderRunning(theme, width, 20, jobs.running);
+    assert.equal(lines.length, width === 150 ? 6 : 7);
+    for (const line of lines) assert.ok(visibleWidth(line) <= width, line);
+    assert.equal(hits[0].y, 1);
   }
 });
 

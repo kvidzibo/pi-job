@@ -30,7 +30,9 @@ test("settings fall back per field, keep unknown fields, and never replace a bro
   assert.equal((await loadSettings()).jobList, "compact");
   for (const [value, expected] of [[5, 5], [0, 0], [-1, 20], [0.5, 20]]) {
     await saveSettings({ quietMinutes: value });
+    await saveSettings({ descriptionWords: value });
     assert.equal((await loadSettings()).quietMinutes, expected);
+    assert.equal((await loadSettings()).descriptionWords, expected);
   }
   await writeFile(file, "{broken");
   await assert.rejects(loadSettings(), /Invalid pi-job\.json/);

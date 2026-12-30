@@ -16,8 +16,10 @@ export function menu(ui: ExtensionUIContext, settings: Settings, change: (patch:
         values: ["Off", "5", "10", "15", "20", "30", "60"], description: "Wake the agent once after this long without new output. The job keeps running." },
       { id: "logLines", label: "Log lines on wake", currentValue: String(settings.logLines),
         values: ["10", "20", "50", "100"], description: "How much of the log the agent sees in reminders and results." },
+      { id: "descriptionWords", label: "Description limit (words)", currentValue: String(settings.descriptionWords || "Off"),
+        values: ["Off", "10", "15", "20", "30"], description: "The most words the agent may use to describe a new job. Off: new jobs show only their command." },
       { id: "jobList", label: "Job list", currentValue: names[settings.jobList], values: views.map(view => names[view]),
-        description: "Mixed: details for running jobs, one line for finished ones. Compact: one line per job, click for its log. Detailed: details for every job." },
+        description: "Mixed: details for running jobs, one line for finished ones. Compact: one line per job, click for details. Detailed: details for every job." },
       { id: "bottomBar", label: "Bottom bar", currentValue: "Customize", description: "Choose what the footer shows, and in which order.",
         submenu: (_value, close) => barEditor(theme, bottomBar, preview, items => {
           if (items) change({ bottomBar: bottomBar = items });
