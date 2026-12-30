@@ -96,8 +96,8 @@ test("a description leads in every view, and only cards cut it", () => {
       const { lines, hits } = renderCard(theme, width, 60, jobs, { view, expanded: new Set([4, 2]) });
       for (const line of lines) assert.ok(visibleWidth(line) <= width, line);
       const text = lines.join(" ").replace(/\s+/g, " ");
-      if (view !== "mixed") assert.equal(text.split("Electron suites").length, 3, view);
-      assert.ok(lines.findIndex(line => /Unit/.test(line)) < lines.findIndex(line => /\$ npm run test/.test(line)), view);
+      if (view !== "mixed") assert.equal(text.split(/Unit tests .*?Electron suites/).length, 3, view);
+      assert.match(text, /Unit.*\$ npm run test/, view);
       if (view === "compact") {
         const { y, x, end } = hits.find(hit => hit.op === "cancel")!;
         assert.equal(stripTerminalSequences(lines[y]).slice(x, end), "[ Cancel #4 ]");
@@ -109,6 +109,9 @@ test("a description leads in every view, and only cards cut it", () => {
     for (const line of lines) assert.ok(visibleWidth(line) <= width, line);
     assert.equal(hits[0].y, 1);
   }
+  const three = [1, 2, 3].map(id => job(id, 5, { description }));
+  assert.equal(renderRunning(theme, 80, 16, three).lines.length, 16);
+  assert.equal(renderRunning(theme, 80, 15, three).lines.length, 8, "two cards don't fit");
 });
 
 test("a long list scrolls to its last job", () => {

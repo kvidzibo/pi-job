@@ -75,7 +75,8 @@ export function renderCard(theme: Theme, width: number, height: number, { runnin
     const text = job.description ?? plain(job.command);
     if (open && job.description) {
       // Continue below at the indent of the other details, which leaves more room.
-      const [first] = wrapTextWithAnsi(text, Math.max(8, space - visibleWidth(left)));
+      const beside = space - visibleWidth(left);
+      const first = beside < 8 ? "" : wrapTextWithAnsi(text, beside)[0];
       const lines = [left + theme.fg("text", first)];
       const rest = text.slice(first.length).trim();
       for (const line of rest ? wrapTextWithAnsi(rest, space - 6) : []) lines.push("      " + theme.fg("text", line));
@@ -124,7 +125,12 @@ export function renderRunning(theme: Theme, width: number, height: number, runni
   const hits: Hit[] = [];
   const space = width - 2;
   if (space < 24) return { lines, hits };
-  const shown = running.slice(0, height < 12 ? 1 : 2);
+  function describe({ description }: Job) {
+    const [first, ...rest] = description ? wrapTextWithAnsi(description, space) : [];
+    return rest.length ? [first, rest.join(" ")] : first ? [first] : [];
+  }
+  const shown = running.slice(0, 2);
+  if (height < 12 + shown.flatMap(describe).length) shown.splice(1);
   const dot = theme.fg("muted", " · ");
   for (const job of shown) {
     if (lines.length) lines.push("");
@@ -141,9 +147,7 @@ export function renderRunning(theme: Theme, width: number, height: number, runni
     row(theme.fg("customMessageLabel", theme.bold("[job]")) + " " + theme.fg(color, theme.bold(word.replace(/[a-z]/, c => c.toUpperCase()))) +
       dot + theme.fg("text", "#" + job.id) + dot + theme.fg("text", clock(elapsed(job))) + dot + theme.fg("muted", `limit ${job.minutes}m`),
     button && theme.fg("error", button));
-    const [first, ...rest] = job.description ? wrapTextWithAnsi(job.description, space) : [];
-    if (first) row(theme.fg("text", first));
-    if (rest.length) row(theme.fg("text", rest.join(" ")));
+    for (const line of describe(job)) row(theme.fg("text", line));
     row(command(theme, job));
     row(theme.fg("muted", lastLines(job, 1, true)[0] ?? "No output yet"));
     row();
