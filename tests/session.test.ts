@@ -172,12 +172,15 @@ test("a busy agent gets a quiet reminder at the next turn boundary", { timeout: 
 
 test("a busy agent gets every result after its current tool calls", { timeout: 20000 }, async t => {
   const s = await setup(t);
-  s.script(bash(`node '${s.cli}' run --description Test 'echo one'; node '${s.cli}' run --description Test 'echo two'; sleep 0.6`), say("saw it"));
+  let busy: boolean | string | undefined;
+  s.script(bash(`node '${s.cli}' run --description Test 'echo one'; node '${s.cli}' run --description Test 'echo two'; sleep 0.6`),
+    async () => { busy = s.busy(); return [{ type: "text", text: "saw it" }]; });
   await s.session.prompt("go");
   await s.session.waitForIdle();
   await until(() => s.results().length === 2);
   await s.session.waitForIdle();
-  assert.match(s.requests[1], /job #1 ended|job #2 ended/);
+  assert.match(s.requests[1], /job #1 ended[^]*job #2 ended|job #2 ended[^]*job #1 ended/);
+  assert.equal(busy, false, "the agent has its results");
   assert.deepEqual(s.errors, []);
 });
 

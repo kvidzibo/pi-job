@@ -216,6 +216,7 @@ export default function piJob(pi: ExtensionAPI) {
   pi.events.on("delegate:query-busy", data => {
     const reply = (data as { reply?: unknown } | undefined)?.reply;
     if (!session || typeof reply !== "function") return;
+    confirm();
     const { running, unseen } = session.jobs;
     reply(running.length + unseen.length > 0, running.length ? "job" : undefined);
   });
