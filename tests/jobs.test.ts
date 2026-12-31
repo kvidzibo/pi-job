@@ -94,6 +94,18 @@ test("a helper started while stopping is stopped too", { skip: process.platform 
   assert.equal(alive(Number(readFileSync(join(dir, "late"), "utf8"))), false);
 });
 
+test("Pi keeps running while leftover processes are listed", async t => {
+  const { dir, jobs, start } = setup(t);
+  const { PATH } = process.env;
+  // Each scan waits for an answer that only a free event loop can give.
+  writeFileSync(join(dir, "ps"), `#!/bin/sh\ncd '${dir}'; touch asked; while [ -e asked ]; do sleep 0.01; done; echo >> answered; PATH='${PATH}' exec ps "$@"\n`, { mode: 0o755 });
+  process.env.PATH = `${dir}:${PATH}`;
+  t.after(() => { process.env.PATH = PATH; });
+  await start("true");
+  await until(() => { rmSync(join(dir, "asked"), { force: true }); return jobs.unseen.length; });
+  assert.equal(readFileSync(join(dir, "answered"), "utf8"), "\n\n");
+});
+
 test("cancelling during cleanup doesn't replace the real outcome", async t => {
   const { jobs, start } = setup(t, 300);
   const job = await start("(trap '' TERM; for i in {1..100}; do sleep 0.05; done) & sleep 0.2; exit 3");
