@@ -69,7 +69,8 @@ Logs are saved in `~/.local/state/pi-job/`, readable only by you, and survive
 quitting and reboots. Each time you open a session, it gets a new folder named
 after its ID. When a session starts, Pi deletes folders older than 14 days, except
 those of sessions still running. `pi-job.log` in the same folder lists wake-ups
-that failed and jobs recorded when the session closed.
+that failed and, for jobs that were unreported when the session closed, whether
+they were recorded.
 
 Jobs run with your permissions.
 

@@ -36,6 +36,7 @@ async function setup(t: TestContext) {
   const settingsManager = SettingsManager.inMemory({ defaultProvider: "fixture", defaultModel: "model" });
   let events!: ExtensionAPI["events"];
   let settledBusy: (boolean | string)[] = [];
+  const slow: { shutdown?: () => Promise<unknown>; start?: () => Promise<unknown> } = {};
   const busy = () => {
     let result: boolean | string = false;
     events.emit("delegate:query-busy", { reply: (value: boolean, kind?: string) => { result ||= value && (kind ?? true); } });
@@ -46,6 +47,8 @@ async function setup(t: TestContext) {
     extensionFactories: [pi => {
       events = pi.events;
       pi.on("agent_settled", () => { settledBusy.push(busy()); });
+      pi.on("session_shutdown", async () => { await slow.shutdown?.(); });
+      pi.on("before_agent_start", async () => { await slow.start?.(); });
     }, piJob] });
   await resourceLoader.reload();
   const { session } = await createAgentSession({ cwd: dir, agentDir: dir, resourceLoader, settingsManager,
@@ -94,7 +97,7 @@ async function setup(t: TestContext) {
   settledBusy = [];
   const run = (command: string) => promisify(execFile)(process.execPath, [cli, "run", "--description", "Test job", command],
     { cwd: dir, env: { ...process.env, PI_SESSION_ID: id } });
-  return { dir, session, cli, socket, prompt, run, script, connect, requests, results, errors, busy, settledBusy: () => settledBusy };
+  return { dir, session, cli, socket, prompt, run, script, connect, requests, results, errors, busy, slow, settledBusy: () => settledBusy };
 }
 
 test("an agent can end its turn with a job running, then gets woken once", { timeout: 20000 }, async t => {
@@ -178,13 +181,12 @@ test("a busy agent gets every result after its current tool calls", { timeout: 2
   assert.deepEqual(s.errors, []);
 });
 
-test("Esc aborts the agent but not its job; results lost from the queue are still recorded", { timeout: 20000 }, async t => {
+test("Esc aborts the agent but not its job; results it hasn't seen are recorded once", { timeout: 20000 }, async t => {
   const s = await setup(t);
-  s.script(bash(`node '${s.cli}' run --description Test 'sleep 1.2; echo survived'; node '${s.cli}' run --description Test 'echo quick'; node '${s.cli}' run --description Test 'echo quick'; sleep 30`));
+  s.script(bash(`node '${s.cli}' run --description Test 'sleep 1.2; echo survived'; node '${s.cli}' run --description Test 'echo quick'; node '${s.cli}' run --description Test 'echo quick'; touch started; sleep 30`));
   const prompt = s.session.prompt("go");
-  await until(() => s.session.agent.hasQueuedMessages());
-  await sleep(100); // Let the other quick job finish too.
-  s.session.clearQueue(); // As Esc does before aborting.
+  await until(() => existsSync(join(s.dir, "started")));
+  await sleep(300); // Let both quick jobs finish.
   await s.session.abort();
   await prompt;
   assert.deepEqual(s.results().map(text => /#\d ended: exit 0/.exec(text)?.[0]).sort(), ["#2 ended: exit 0", "#3 ended: exit 0"]);
@@ -309,6 +311,36 @@ test("switching sessions stops jobs instead of waking the next one", { timeout: 
   assert.deepEqual(s.requests, []);
   assert.equal(s.results().length, 1);
   assert.match(s.results()[0], /^Background job #1 ended: stopped when the session closed after /);
+});
+
+/** Ends job #1 while an extension that shuts down before pi-job is still busy, and makes its turn start slowly. */
+async function overlap(s: Awaited<ReturnType<typeof setup>>) {
+  let starting = false;
+  s.slow.start = () => { starting = true; return sleep(600); };
+  s.slow.shutdown = () => until(() => starting);
+  await s.run("sleep 0.3; echo finished");
+}
+
+test("a job that ends while Pi is quitting is recorded once, without a turn", { timeout: 20000 }, async t => {
+  const s = await setup(t);
+  await overlap(s);
+  const log = /^Log: (.*)$/m.exec((await s.run("sleep 60")).stdout)![1];
+  await s.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+  const ended = () => readFileSync(s.session.sessionManager.getSessionFile()!, "utf8").match(/#\d ended: (exit 0|stopped)/g);
+  assert.deepEqual(ended(), ["#1 ended: exit 0", "#2 ended: stopped"]);
+  assert.match(readFileSync(join(dirname(log), "pi-job.log"), "utf8"), /^\S+ Recorded job #2 on quit: .*\n$/);
+  await sleep(1000);
+  assert.deepEqual([ended()?.length, s.requests.length, s.errors], [2, 0, []]);
+});
+
+test("a job that ends while Pi is reloading wakes the agent once", { timeout: 20000 }, async t => {
+  const s = await setup(t);
+  await overlap(s);
+  await s.session.reload();
+  s.connect();
+  await until(() => s.results().length && s.session.isIdle);
+  await sleep(1000);
+  assert.deepEqual([s.results().length, s.requests.length, s.busy(), s.errors], [1, 1, false, []]);
 });
 
 test("a reload that removes the extension stops its jobs", { timeout: 20000 }, async t => {
