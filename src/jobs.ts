@@ -1,8 +1,9 @@
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { accessSync, closeSync, constants, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { once } from "node:events";
 import { isAbsolute, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
 import { getShellConfig } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { limits, type Limits } from "./limits.cjs";
@@ -119,11 +120,14 @@ export function tail(file: string, count: number, bytes?: number) {
   return readTail(file, count, bytes).lines.map(line => shorten(line));
 }
 
+const scan = ["ps", ["-A", "-o", "pid=,ppid=,pgid=" + (process.platform === "linux" ? ",sid=" : "")], { encoding: "utf8", timeout: 2000 }] as const;
+/** Lists processes without blocking Pi. A failed scan keeps what `ps` printed. */
+const scanLater = (): Promise<string | undefined> => promisify(execFile)(...scan).then(({ stdout }) => stdout, error => error.stdout);
+
 // A job leads its own session, but its children may start further groups and
 // sessions. Follow the tree, plus the session where `ps` can show it: that also
 // finds children whose parent died. A daemon that left both is on its own.
-function addGroups(groups: Set<number>, root: number) {
-  const { stdout } = spawnSync("ps", ["-A", "-o", "pid=,ppid=,pgid=" + (process.platform === "linux" ? ",sid=" : "")], { encoding: "utf8", timeout: 2000 });
+function addGroups(groups: Set<number>, root: number, stdout: string | undefined) {
   const rows = (stdout ?? "").trim().split("\n").map(line => line.trim().split(/\s+/).map(Number));
   const tree = new Set([root]);
   for (const parent of tree) for (const [pid, ppid] of rows) if (ppid === parent) tree.add(pid);
@@ -145,7 +149,7 @@ function signalGroups(groups: Iterable<number>, signal: NodeJS.Signals | 0) {
 }
 
 async function terminate(pid: number, grace: number) {
-  const groups = addGroups(new Set([pid]), pid);
+  const groups = addGroups(new Set([pid]), pid, await scanLater());
   signalGroups(groups, "SIGTERM");
   const gone = async (ms: number) => {
     for (const end = performance.now() + ms; performance.now() < end;) {
@@ -155,7 +159,7 @@ async function terminate(pid: number, grace: number) {
   };
   await gone(grace);
   // A cleanup handler may have started something new.
-  signalGroups(addGroups(groups, pid), "SIGKILL");
+  signalGroups(addGroups(groups, pid, await scanLater()), "SIGKILL");
   await gone(1000);
 }
 
@@ -196,7 +200,7 @@ export class Jobs {
   onChange = () => {};
   readonly #dir: string;
   readonly #grace: number;
-  readonly #exit = () => { for (const { pid } of this.#running.values()) signalGroups(addGroups(new Set([pid]), pid), "SIGKILL"); };
+  readonly #exit = () => { for (const { pid } of this.#running.values()) signalGroups(addGroups(new Set([pid]), pid, spawnSync(...scan).stdout), "SIGKILL"); };
 
   constructor(dir: string, grace = 3000) {
     this.#dir = dir;
