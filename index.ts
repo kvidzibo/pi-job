@@ -305,9 +305,9 @@ export default function piJob(pi: ExtensionAPI) {
     for (const job of jobs) if (job !== held) send(job, false, undefined, closing);
     confirm(closing.jobs);
     for (const job of jobs) {
-      note(closing, closing.jobs.unseen.includes(job)
-        ? `Job #${job.id} may be missing from the chat, because Pi was still busy on ${reason}: ${outcome(job)}.`
-        : `Recorded job #${job.id} on ${reason}: ${outcome(job)}.`);
+      const problem = !current.sessionManager.getSessionFile() ? "this session has no file"
+        : closing.jobs.unseen.includes(job) && "Pi was still busy";
+      note(closing, `${problem ? "Couldn't record" : "Recorded"} job #${job.id} on ${reason}: ${outcome(job)}.${problem ? ` Reason: ${problem}.` : ""}`);
     }
   });
 

@@ -333,6 +333,25 @@ test("a job that ends while Pi is quitting is recorded once, without a turn", { 
   assert.deepEqual([ended()?.length, s.requests.length, s.errors], [2, 0, []]);
 });
 
+test("the log says when a result couldn't be recorded on quit", { timeout: 20000 }, async t => {
+  const s = await setup(t);
+  let release: (() => void) | undefined;
+  s.slow.start = () => new Promise<void>(resolve => { release = resolve; });
+  const log = /^Log: (.*)$/m.exec((await s.run("true")).stdout)![1];
+  await until(() => release);
+  const now = performance.now.bind(performance);
+  let calls = 0;
+  t.mock.method(performance, "now", () => now() + 6000 * calls++); // Don't wait for Pi in real time.
+  await s.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+  const lines = readFileSync(join(dirname(log), "pi-job.log"), "utf8");
+  assert.deepEqual(s.results(), []);
+  assert.match(lines, /Couldn't record job #1 on quit: exit 0\. Reason: Pi was still busy\./);
+  assert.doesNotMatch(lines, /Recorded/);
+  release!();
+  await until(() => s.session.isIdle);
+  assert.equal(s.results().length, 1);
+});
+
 test("a job that ends while Pi is reloading wakes the agent once", { timeout: 20000 }, async t => {
   const s = await setup(t);
   await overlap(s);
