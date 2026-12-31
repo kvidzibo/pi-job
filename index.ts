@@ -1,5 +1,6 @@
 import { appendFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { readBar } from "./src/bar.ts";
@@ -91,22 +92,38 @@ export default function piJob(pi: ExtensionAPI) {
   let ctx: ExtensionContext | undefined;
   let bar: ReturnType<typeof footer> | undefined;
   let list: ReturnType<typeof card> | undefined;
-  let running = false;
-  // Send one report at a time. `queued` means it waits in Pi's queue, which Esc clears.
-  // `started` means Pi began preparing a turn for it.
-  let sent: { job: Job; queued: boolean; started: boolean } | undefined;
+  // The result Pi is starting a turn for. `started` means Pi began preparing it.
+  let sent: { job: Job; started: boolean } | undefined;
   let retry: NodeJS.Timeout | undefined;
   let retryDelay = minRetryDelay;
   let monitor: NodeJS.Timeout | undefined;
 
+  const message = (job: Job, { settings }: Session, quiet?: number) =>
+    ({ customType: type, display: true, ...report(job, settings.logLines, quiet) });
+
   function send(job: Job, triggerTurn: boolean, quiet?: number, from = session) {
-    if (!from) return;
-    pi.sendMessage({ customType: type, display: true, ...report(job, from.settings.logLines, quiet) },
-      { triggerTurn, deliverAs: "steer" });
+    if (from) pi.sendMessage(message(job, from, quiet), { triggerTurn, deliverAs: "steer" });
+  }
+
+  /** Forgets the results that are in the session. Nothing else proves that Pi took them. */
+  function confirm(jobs = session?.jobs) {
+    if (!ctx || !jobs?.unseen.length) return;
+    const logs = new Set(ctx.sessionManager.getEntries().map(entry => {
+      if (entry.type !== "custom_message" || entry.customType !== type) return;
+      const details = entry.details as { log?: string; running?: boolean } | undefined;
+      return details?.running ? undefined : details?.log;
+    }));
+    const left = jobs.unseen.filter(({ log }) => !logs.has(log));
+    if (left.length === jobs.unseen.length) return;
+    jobs.unseen.splice(0, Infinity, ...left);
+    retryDelay = minRetryDelay;
+    if (!sent || left.includes(sent.job)) return;
+    sent = undefined;
+    clearTimeout(retry);
   }
 
   function wake(job: Job) {
-    sent = { job, queued: false, started: false };
+    sent = { job, started: false };
     send(job, true);
     // Still idle: Pi is settling the last run and starts this one afterwards.
     sent.started = !ctx?.isIdle();
@@ -117,7 +134,8 @@ export default function piJob(pi: ExtensionAPI) {
   // Pi doesn't tell extensions that a turn failed to start. It just goes idle
   // again without having shown the message.
   function checkWake() {
-    if (!sent || sent.queued) return;
+    confirm();
+    if (!sent) return deliver();
     if (ctx?.isIdle()) wakeFailed();
     else retry = setTimeout(checkWake, retryDelay).unref();
   }
@@ -130,16 +148,18 @@ export default function piJob(pi: ExtensionAPI) {
     deliver();
   }
 
+  function reminder() {
+    if (monitor && session && !sent) return nextReminder(session.jobs.running, session.settings.quietMinutes);
+  }
+
   function remind() {
-    if (!monitor || !session || sent) return;
-    const { jobs, settings } = session;
-    const due = nextReminder(jobs.running, settings.quietMinutes);
+    const due = ctx?.isIdle() && reminder();
     if (due) send(due.job, true, due.quiet);
   }
 
   function updateMonitor() {
     if (session?.settings.quietMinutes && session.jobs.running.length) {
-      monitor ??= setInterval(() => { if (ctx?.isIdle()) remind(); }, 10_000).unref();
+      monitor ??= setInterval(remind, 10_000).unref();
     } else {
       clearInterval(monitor);
       monitor = undefined;
@@ -147,18 +167,17 @@ export default function piJob(pi: ExtensionAPI) {
   }
 
   function deliver() {
-    const job = session?.jobs.unseen[0];
-    if (!session || !ctx || !job || sent) return;
+    if (!session?.jobs.unseen.length || !ctx || sent) return;
     clearTimeout(retry);
-    const idle = ctx.isIdle();
-    // Neither idle nor in a run: compacting. Don't start a turn in the middle.
-    if (!idle && !running) {
+    // A run takes results at the end of its turn. But Pi may also be compacting,
+    // or the run may have started before a reload or may fail to start.
+    if (!ctx.isIdle()) {
       retry = setTimeout(deliver, 500).unref();
       return;
     }
-    if (idle) return wake(job);
-    sent = { job, queued: true, started: false };
-    send(job, true);
+    confirm();
+    const [job] = session.jobs.unseen;
+    if (job) wake(job);
   }
 
   function changed() {
@@ -197,6 +216,7 @@ export default function piJob(pi: ExtensionAPI) {
   pi.events.on("delegate:query-busy", data => {
     const reply = (data as { reply?: unknown } | undefined)?.reply;
     if (!session || typeof reply !== "function") return;
+    confirm();
     const { running, unseen } = session.jobs;
     reply(running.length + unseen.length > 0, running.length ? "job" : undefined);
   });
@@ -249,7 +269,19 @@ export default function piJob(pi: ExtensionAPI) {
   });
 
   pi.on("session_shutdown", async ({ reason }, current) => {
+    if (!session) return;
+    // A job may have ended while other extensions shut down, so Pi may be starting a turn for it.
+    // On reload, wait until Pi has recorded that result. Otherwise end the turn, as Pi ended the last one.
+    const starting = () => {
+      confirm();
+      return sent?.started === false || !current.isIdle() && (sent || reason !== "reload");
+    };
+    for (const end = performance.now() + 5000; starting() && performance.now() < end; await sleep(20)) {
+      if (reason !== "reload") current.abort();
+    }
     const closing = session;
+    // Pi still has this one, so recording it here could add it twice.
+    const held = current.isIdle() ? undefined : sent?.job;
     session = undefined;
     sent = undefined;
     retryDelay = minRetryDelay;
@@ -257,7 +289,6 @@ export default function piJob(pi: ExtensionAPI) {
     clearTimeout(retry);
     bar?.clear();
     list?.clear();
-    if (!closing) return;
     if (reason === "reload") {
       closing.jobs.onChange = () => {};
       const host = current.sessionManager as Host;
@@ -271,9 +302,13 @@ export default function piJob(pi: ExtensionAPI) {
     }
     await close(closing);
     // Record stopped jobs and results the agent hasn't seen, without starting a turn.
-    for (const job of closing.jobs.unseen.splice(0)) {
-      send(job, false, undefined, closing);
-      note(closing, `Recorded job #${job.id} on ${reason}: ${outcome(job)}.`);
+    const jobs = [...closing.jobs.unseen];
+    for (const job of jobs) if (job !== held) send(job, false, undefined, closing);
+    confirm(closing.jobs);
+    for (const job of jobs) {
+      const problem = !current.sessionManager.getSessionFile() ? "this session has no file"
+        : closing.jobs.unseen.includes(job) && "Pi was still busy";
+      note(closing, `${problem ? "Couldn't record" : "Recorded"} job #${job.id} on ${reason}: ${outcome(job)}.${problem ? ` Reason: ${problem}.` : ""}`);
     }
   });
 
@@ -283,41 +318,28 @@ export default function piJob(pi: ExtensionAPI) {
     if (options.forceSystemPrompt !== undefined) options.forceSystemPrompt += "\n\n" + content;
     else options.sections[section] = content;
   });
-  pi.on("agent_start", () => { running = true; });
-  // While busy, check after the tools finish rather than queue a warning
-  // that may be stale by the time the agent sees it.
-  pi.on("turn_end", ({ outcome }) => {
-    if (outcome !== "completed") return;
+  // Add results to the session here rather than queue them in Pi: an abort may or may not
+  // clear that queue. For reminders, check after the tools finish, so they aren't stale.
+  pi.on("turn_end", ({ outcome, entries }) => {
+    confirm();
+    if (!session || outcome !== "completed") return;
     // The failed wake-up isn't part of this run, so add its result now.
     if (sent?.started) wakeFailed();
-    remind();
-  });
-
-  function seen() {
-    if (session && sent) session.jobs.unseen.splice(session.jobs.unseen.indexOf(sent.job), 1);
-    sent = undefined;
-    retryDelay = minRetryDelay;
-    clearTimeout(retry);
-    // Pi must finish recording this message before it takes the next one.
-    retry = setTimeout(deliver).unref();
-  }
-  pi.on("message_start", ({ message }) => {
-    if (!sent || message.role !== "custom" || message.customType !== type) return;
-    const details = message.details as { id?: number; running?: boolean };
-    if (!details.running && details.id === sent.job.id) seen();
+    const from = session;
+    const added = from.jobs.unseen.filter(job => job !== sent?.job).map(job => message(job, from));
+    const due = added.length ? undefined : reminder();
+    if (due) added.push(message(due.job, from, due.quiet));
+    if (!added.length) return;
+    return { entries: [...entries, ...added.map(entry => ({ type: "custom_message" as const, ...entry }))], continue: true };
   });
   pi.on("agent_settled", ({ aborted }) => {
-    running = false;
-    if (!session || !sent) return;
-    const { unseen } = session.jobs;
-    if (aborted && (sent.queued || sent.started)) {
-      // Esc cleared the queue. Record finished jobs without restarting the agent.
-      for (const job of unseen.splice(0)) send(job, false);
-      sent = undefined;
-      retryDelay = minRetryDelay;
-    } else if (sent.queued) {
-      wake(sent.job);
+    confirm();
+    // Esc: record finished jobs without restarting the agent.
+    if (aborted && (!sent || sent.started)) {
+      for (const job of session?.jobs.unseen ?? []) send(job, false);
+      confirm();
     }
+    deliver();
   });
 
   pi.registerCommand("pi-job", {
