@@ -3,12 +3,14 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth } from "@earendil-works/pi-tui";
 import { readBar } from "./src/bar.ts";
 import { card } from "./src/card.ts";
 import { cliFile, cliVariable, openCli, sessionDir, usage, type Command } from "./src/cli.ts";
 import { defaults, loadSettings, saveSettings, type Settings } from "./src/config.ts";
 import { footer } from "./src/footer.ts";
-import { Jobs, clock, elapsed, limiter, nextReminder, outcome, trackFinished, type Job } from "./src/jobs.ts";
+import { Jobs, active, clock, elapsed, limiter, nextReminder, outcome, plain, trackFinished, type Job } from "./src/jobs.ts";
+import { jobList } from "./src/list.ts";
 import { createLogDir, deleteOldLogs, linkSocket } from "./src/logs.ts";
 import { menu } from "./src/menu.ts";
 import { renderReport, report } from "./src/message.ts";
@@ -91,7 +93,8 @@ export default function piJob(pi: ExtensionAPI) {
   let session: Session | undefined;
   let ctx: ExtensionContext | undefined;
   let bar: ReturnType<typeof footer> | undefined;
-  let list: ReturnType<typeof card> | undefined;
+  let cards: ReturnType<typeof card> | undefined;
+  let list: ReturnType<typeof jobList> | undefined;
   // The result Pi is starting a turn for. `started` means Pi began preparing it.
   let sent: { job: Job; started: boolean } | undefined;
   let retry: NodeJS.Timeout | undefined;
@@ -182,7 +185,7 @@ export default function piJob(pi: ExtensionAPI) {
 
   function changed() {
     bar?.paint();
-    list?.update();
+    cards?.update();
     updateMonitor();
     deliver();
   }
@@ -260,16 +263,37 @@ export default function piJob(pi: ExtensionAPI) {
       }
     }
     bar?.clear();
-    list?.clear();
+    cards?.clear();
     if (current.mode === "tui") {
       bar = footer(current.ui, session.jobs, session.settings.bottomBar);
-      list = card(current.ui, session.jobs, cancel, () => session?.settings.jobList ?? defaults.jobList);
+      list = jobList(current.ui, session.jobs, cancel);
+      cards = card(current.ui, session.jobs, cancel, list);
     }
     changed();
   });
 
+  /** Names a job in one row outside the cards and the list. */
+  const name = (job: Job) => truncateToWidth(plain(job.description ?? job.command), 60, "…").replaceAll("\x1b[0m", ""); // Keep the caller's style.
+
+  /** Leaving the session stops its jobs, so ask first. */
+  async function leave(current: ExtensionContext, go: string) {
+    const running = session?.jobs.running.filter(active) ?? [];
+    if (current.mode !== "tui" || !running.length) return;
+    const one = running.length === 1;
+    const rows = running.slice(0, 4).map(job => `#${job.id}  ${clock(elapsed(job))}  ${name(job)}`);
+    if (running.length > 4) rows.push(`and ${running.length - 4} more`);
+    const stop = `Stop ${one ? `job #${running[0].id}` : `${running.length} jobs`} and ${go}`;
+    const title = one ? "1 job is still running and will be stopped:" : `${running.length} jobs are still running and will be stopped:`;
+    const stay = await current.ui.select([title, ...rows].join("\n"), ["Stay in this session", stop]) !== stop;
+    if (session) note(session, `Asked before stopping ${running.map(({ id }) => "#" + id).join(", ")} to ${go}: ${stay ? "stay" : "stop"}`);
+    return stay ? { cancel: true } : undefined;
+  }
+  pi.on("session_before_switch", ({ reason }, current) => leave(current, reason === "new" ? "start a new session" : "open the other session"));
+  pi.on("session_before_fork", (_event, current) => leave(current, "leave this session"));
+
   pi.on("session_shutdown", async ({ reason }, current) => {
     if (!session) return;
+    const printable = reason === "quit" && cards?.stopped();
     // A job may have ended while other extensions shut down, so Pi may be starting a turn for it.
     // On reload, wait until Pi has recorded that result. Otherwise end the turn, as Pi ended the last one.
     const starting = () => {
@@ -288,7 +312,7 @@ export default function piJob(pi: ExtensionAPI) {
     updateMonitor();
     clearTimeout(retry);
     bar?.clear();
-    list?.clear();
+    cards?.clear();
     if (reason === "reload") {
       closing.jobs.onChange = () => {};
       const host = current.sessionManager as Host;
@@ -301,6 +325,10 @@ export default function piJob(pi: ExtensionAPI) {
       return;
     }
     await close(closing);
+    // The last screen stays in the terminal and still shows these jobs as running.
+    if (printable) for (const job of closing.jobs.finished.filter(({ stop }) => stop === "session").sort((a, b) => a.id - b.id)) {
+      process.stdout.write(`${current.ui.theme.fg("warning", `⚠ Stopped job #${job.id} after ${clock(elapsed(job))}:`)} ${name(job)}\n`);
+    }
     // Record stopped jobs and results the agent hasn't seen, without starting a turn.
     const jobs = [...closing.jobs.unseen];
     for (const job of jobs) if (job !== held) send(job, false, undefined, closing);
@@ -349,7 +377,7 @@ export default function piJob(pi: ExtensionAPI) {
       const [op = "", id = "", ...rest] = args.trim().split(/\s+/);
       if (op === "cancel" && /^#?\d+$/.test(id) && !rest.length) return cancel(Number(id.replace("#", "")));
       if (op === "list" && !id && mode === "tui") {
-        return session.jobs.running.length + session.jobs.finished.length ? list?.toggle() : ui.notify("No jobs yet.", "info");
+        return session.jobs.running.length + session.jobs.finished.length ? list?.open() : ui.notify("No jobs yet.", "info");
       }
       if (op || mode !== "tui") return ui.notify("Usage: /pi-job [list | cancel ID]", "warning");
       let saving = Promise.resolve();

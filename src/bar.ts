@@ -37,8 +37,8 @@ export const gap = "\u00a0\u00a0"; // Pi collapses ASCII spaces in setStatus.
 
 export function formatItem({ id, format }: BarItem, value: string, totalJobs: number) {
   if (format === "off") return "";
-  if (format === "long") return long[id](value);
-  return id === "totalTime" ? totalJobs + gap + value : value;
+  const text = format === "long" ? long[id](value) : value;
+  return id === "totalTime" ? totalJobs + gap + text : text;
 }
 
 const samples: Record<BarId, string> = {
