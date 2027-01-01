@@ -13,6 +13,7 @@ import { footer } from "../src/footer.ts";
 import { upload } from "../src/icons.ts";
 import type { Job, Jobs } from "../src/jobs.ts";
 import { jobList } from "../src/list.ts";
+import { renderReport } from "../src/message.ts";
 
 const theme = { fg: (_: string, text: string) => text, bg: (_: string, text: string) => text, bold: (text: string) => text, getFgAnsi: () => "" } as unknown as ExtensionUIContext["theme"];
 const job = (id: number, seconds: number, extra?: Partial<Job>): Job =>
@@ -130,9 +131,28 @@ function setup(jobs: { running: Job[]; finished: Job[] }) {
   };
   return { dock, cards, cancelled, click, list,
     card: () => widget.render(80) as string[], clickCard: (x: number, y: number, count?: number) => click(widget, x, y, count),
-    shown: () => (dialog?.render(80) as string[] | undefined)?.map(stripTerminalSequences), clickList: (x: number, y: number, count?: number) => click(dialog, x, y, count),
+    shown: (width = 80) => (dialog?.render(width) as string[] | undefined)?.map(stripTerminalSequences), clickList: (x: number, y: number, count?: number) => click(dialog, x, y, count),
     press: (...keys: string[]) => { for (const key of keys) dialog.handleInput(key); } };
 }
+
+test("a success is brief until it's expanded, and other results say what they leave out", () => {
+  const show = (ok: boolean, expanded: boolean, description?: string) => {
+    const details = { id: 1, command: "npm test", description, log: "/logs/1.log", outcome: ok ? "exit 0" : "exit 1", duration: "0:05", ok, stopped: false,
+      lines: [...Array.from({ length: 20 }, (_, i) => `line ${i + 1}`), "x".repeat(200)] };
+    const options = { expanded, outputPad: 1, keyHint: (_: string, text: string) => "ctrl+o " + text };
+    const lines = renderReport({ details } as never, options as never, theme as never)!.render(60);
+    for (const line of lines) assert.ok(visibleWidth(line) <= 60, line);
+    return lines.map(line => stripTerminalSequences(line).trim()).filter(Boolean);
+  };
+  const head = "[pi-job]  #1  ✓ exit 0  ·  0:05", more = "... (20 earlier lines, ctrl+o to expand)", last = "x".repeat(57) + "…";
+  assert.deepEqual(show(true, false, "Unit tests"), [head, "Unit tests", more, last]);
+  assert.deepEqual(show(true, false), [head, "$ npm test", more, last], "the command stands in for the description");
+  const failed = show(false, false, "Unit tests");
+  assert.deepEqual(failed.slice(1, 8), ["Unit tests", "$ npm test", "... (16 earlier lines, ctrl+o to expand)", "line 17", "line 18", "line 19", "line 20"]);
+  assert.equal(failed.at(-1), "/logs/1.log");
+  const full = show(true, true, "Unit tests");
+  assert.deepEqual([full[2], full[3], full.at(-1)], ["$ npm test", "line 1", "/logs/1.log"]);
+});
 
 test("the footer and the cards open the list, which replaces the cards", () => {
   const s = setup({ running: [job(4, 10), job(5, 1), job(6, 1)], finished: [] });
@@ -214,8 +234,13 @@ test("the keys select a job, scroll its log, cancel it and close the list", asyn
   assert.equal(s.shown()!.find(line => line.includes("│ line")), top, "new output doesn't move the log once scrolled up");
   s.press("\x1b[H");
   assert.match(text(), /│ line 1\n/);
+  await appendFile(log, "more\n".repeat(300_000));
+  waited += 10_000;
+  assert.match(text(), /│ line 1\n/, "nor does a log that outgrows the part Pi reads");
   s.press("\x1b[F");
-  assert.match(text(), /│ more\n[^]*, following/);
+  assert.match(s.shown(120)!.join("\n"), /│ more\n[^]* of the last \d+, following/);
+  for (const width of [20, 30, 50]) for (const line of s.shown(width)!) assert.ok(visibleWidth(line) <= width, line);
+  waited += 10_000;
 
   s.press("x");
   assert.match(text(), /again to cancel #1/);

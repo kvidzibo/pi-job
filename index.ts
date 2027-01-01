@@ -326,7 +326,7 @@ export default function piJob(pi: ExtensionAPI) {
     }
     await close(closing);
     // The last screen stays in the terminal and still shows these jobs as running.
-    if (printable) for (const job of closing.jobs.finished.filter(({ stop }) => stop === "session")) {
+    if (printable) for (const job of closing.jobs.finished.filter(({ stop }) => stop === "session").sort((a, b) => a.id - b.id)) {
       process.stdout.write(`${current.ui.theme.fg("warning", `⚠ Stopped job #${job.id} after ${clock(elapsed(job))}:`)} ${name(job)}\n`);
     }
     // Record stopped jobs and results the agent hasn't seen, without starting a turn.

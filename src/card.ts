@@ -66,7 +66,7 @@ export function renderRunning(theme: Theme, width: number, height: number, runni
     // Dimmed when a description says what the job is for.
     row(theme.fg(job.description ? "muted" : "text", "$ " + plain(job.command)));
     const [last] = tail(job.log, 1, 8192);
-    row(theme.fg("muted", last ?? "No output yet"), last && remark(theme, job, true));
+    row(theme.fg("muted", last ?? "No output yet"), remark(theme, job, true));
     row();
   }
   const more = running.length - shown.length;

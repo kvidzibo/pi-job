@@ -5,6 +5,8 @@ import { remark, state } from "./card.ts";
 import { active, clock, elapsed, plain, readTail, type Job, type Jobs } from "./jobs.ts";
 import { logLink } from "./message.ts";
 
+const maxBytes = 1 << 20;
+
 /** The session's jobs in place of the prompt, with the log of each. */
 export function jobList(ui: ExtensionUIContext, jobs: Jobs, cancel: (id: number) => void) {
   let close: (() => void) | undefined;
@@ -29,14 +31,15 @@ export function jobList(ui: ExtensionUIContext, jobs: Jobs, cancel: (id: number)
 
       function read(job: Job, width: number) {
         const view = `${job.id} ${width}`, started = performance.now();
-        let stamp = "";
+        let stamp = "", cut = false;
         try {
           const { size, mtimeMs } = statSync(job.log);
           stamp = `${size} ${mtimeMs}`;
+          cut = size > maxBytes;
         } catch { /* Shown as no output. */ }
         // New output would push the rows of a cut log away from under a reader who scrolled up.
-        if (log?.view === view && (log.stamp === stamp || started < log.next || log.omitted && top !== undefined)) return log;
-        const { lines, omitted } = readTail(job.log, Infinity, 1 << 20);
+        if (log?.view === view && (log.stamp === stamp || started < log.next || cut && top !== undefined)) return log;
+        const { lines, omitted } = readTail(job.log, Infinity, maxBytes);
         const rows = lines.flatMap((line, i) =>
           (visibleWidth(line) > width ? wrapTextWithAnsi(line, width) : [line]).map(text => ({ n: i + 1, text })));
         // A large log can take a few hundred milliseconds, so spend at most a tenth of the time on it.
@@ -121,7 +124,8 @@ export function jobList(ui: ExtensionUIContext, jobs: Jobs, cancel: (id: number)
           rows = new Map();
           button = undefined;
           function add(left = "", right = "") {
-            const room = space - (right ? visibleWidth(right) + 1 : 0);
+            right = truncateToWidth(right, space, "…");
+            const room = Math.max(0, space - (right ? visibleWidth(right) + 1 : 0));
             out.push(" " + truncateToWidth(left, room, "…", !!right) + (right && " " + right));
           }
           if (!job) return [...out, " No jobs yet.", ...border.render(width)];
@@ -151,8 +155,11 @@ export function jobList(ui: ExtensionUIContext, jobs: Jobs, cancel: (id: number)
             const start = Math.min(top ?? last, last), shown = rows.slice(start, start + page);
             for (const { text } of shown) add(theme.fg("dim", "│ ") + theme.fg("text", text));
             if (!shown.length) add(theme.fg("muted", live.has(job) ? "No output yet" : "No output"));
-            const range = shown.length ? `${shown[0].n}–${shown.at(-1)!.n} of ${omitted ? "the last " : ""}${lines.length}` + (live.has(job) && top === undefined ? ", following" : "") : "";
-            add(hint([["↑↓ PgUp/PgDn", "scroll"], ...stopHint, ["esc", id === undefined ? "back" : "close"]]), theme.fg("muted", range));
+            const range = shown.length ? `${shown[0].n}–${shown.at(-1)!.n} of ${omitted ? "the last " : ""}${lines.length}` : "";
+            const keys = hint([["↑↓ PgUp/PgDn", "scroll"], ...stopHint, ["esc", id === undefined ? "back" : "close"]]);
+            // The keys matter more, above all the one that confirms a cancellation.
+            const right = [...live.has(job) && top === undefined && range ? [range + ", following"] : [], range].find(text => visibleWidth(keys) + text.length < space);
+            add(keys, right && theme.fg("muted", right));
             return [...out, ...border.render(width)];
           }
 

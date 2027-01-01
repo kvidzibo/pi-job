@@ -316,11 +316,13 @@ test("switching sessions stops jobs instead of waking the next one", { timeout: 
   assert.match(s.results()[0], /^Background job #1 ended: stopped when the session closed after /);
 });
 
-test("leaving a session asks first while a job runs, and staying keeps the job", { timeout: 20000 }, async t => {
+test("leaving a session asks first while a job runs, and quitting names the stopped jobs", { timeout: 20000 }, async t => {
   const s = await setup(t);
   const asked: [string, string[]][] = [];
   let answer: number | undefined;
-  const ui = { theme: { fg: (_: string, text: string) => text, getFgAnsi: () => "" }, setWidget() {}, setStatus() {}, notify() {},
+  const tui = { children: [], requestRender() {}, stopped: false };
+  const ui = { theme: { fg: (_: string, text: string) => text, getFgAnsi: () => "" }, setStatus() {}, notify() {},
+    setWidget(_: string, factory?: unknown) { if (typeof factory === "function") factory(tui); },
     select: async (title: string, options: string[]) => { asked.push([title, options]); return answer === undefined ? undefined : options[answer]; } };
   await s.session.bindExtensions({ mode: "tui", uiContext: ui as never });
   const leave = async () => [
@@ -344,6 +346,14 @@ test("leaving a session asks first while a job runs, and staying keeps the job",
   for (let i = 0; i < 5; i++) await s.run("sleep 60");
   await leave();
   assert.match(asked.at(-1)![0], /^6 jobs are[^]*\n#4 .*\nand 2 more$/);
+
+  tui.stopped = true; // As when quitting, but not after a signal.
+  const printed: string[] = [];
+  const write = process.stdout.write.bind(process.stdout);
+  t.mock.method(process.stdout, "write", (text: string) => String(text).startsWith("⚠") ? !!printed.push(text) : write(text));
+  await s.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+  assert.equal(printed.length, 6);
+  assert.match(printed[0], /^⚠ Stopped job #1 after 0:\d\d: Test job\n$/);
   assert.deepEqual(s.errors, []);
 });
 
