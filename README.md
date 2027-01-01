@@ -42,6 +42,11 @@ Pi shows the description and command in the chat. Values of environment variable
 that look like secrets (`*TOKEN*`, `*KEY*` and so on) are replaced with the
 variable's name.
 
+In the chat, a success shows its description and last log line. Other results and
+reminders also show the command, up to five log lines and the log path, which opens
+with a click in terminals that support links. Ctrl+O shows everything the message
+keeps.
+
 When a job ends, the agent gets its exit status, duration, log path and last log
 lines. The last line can have up to 4,000 characters, the others 300. The report
 says when earlier output was left out. An idle agent starts a new turn. A busy
@@ -60,8 +65,11 @@ This also applies to jobs already running.
 - **Esc** stops the agent, not its jobs. Results that were waiting for the
   aborted turn are added to the chat without restarting the agent.
 - **`/reload`** keeps jobs running.
-- **Quitting Pi**, or switching to another session, stops them and records each
-  one in the chat, so the agent knows when you resume. If Pi itself is killed with `SIGKILL`, its jobs keep running without a time limit.
+- **Leaving the session** with `/new`, `/resume`, `/fork`, `/clone` or `/import`
+  stops them. In the terminal UI, Pi names the running jobs and asks first.
+- **Quitting Pi** stops them without asking and prints a line for each one.
+- Either way, each stopped job is recorded in the chat, so the agent knows when you
+  resume. If Pi itself is killed with `SIGKILL`, its jobs keep running without a time limit.
 - **Cancelling** and the **time limit** also stop the job's child processes,
   with `SIGTERM` first and `SIGKILL` after 3 seconds.
 
@@ -90,27 +98,37 @@ row off to hide the bar.
 ## Job cards
 
 Each running job has a card above the prompt with its description, command,
-running time and latest log line. The card stays after the agent ends its turn and
-disappears when the job ends. In Pi's fullscreen mode, click **Cancel** twice to
-stop the job.
+running time and latest log line. After a minute without output, it also shows for
+how long the job has been silent. The card stays after the agent ends its turn and
+disappears when the job ends.
+
+In Pi's fullscreen mode, click **Log** to read the job's log inside Pi, or
+**Cancel** and then **Confirm cancel** to stop the job. A double click doesn't
+confirm. Terminals narrower than 53 columns have no **Log** button.
 
 At most two cards show at a time, or one in a short terminal. Click **+N more
-running** to open the job list, which replaces the cards while it's open.
+running** to open the job list.
 
 ## Job list
 
-In Pi's fullscreen mode, click the bottom bar to list the session's jobs and
-cancel one. Running jobs come first, then the newest. Scroll with the mouse wheel
-or PgUp/PgDn. `/pi-job list` and `/pi-job cancel ID` do the same from the keyboard.
+Run `/pi-job list`, or click the bottom bar in Pi's fullscreen mode, to list the
+session's jobs in place of the prompt. Running jobs come first, then the newest.
+Below them are the selected job's command and last log lines. Click the bar again
+to close the list. The cards are hidden while it's open.
 
-Choose a view in `/pi-job` → **Job list**:
+| Key | In the list | In a log |
+| --- | --- | --- |
+| ↑ ↓ PgUp PgDn Home End | Select a job | Scroll |
+| Enter | Open the log | |
+| X twice within 5 seconds | Cancel the job | Cancel the job |
+| Esc | Close | Go back, or close a log opened from a card |
 
-- **Mixed** shows the description, command and latest log lines of running jobs,
-  and one line with the description of each finished job. Its command is in the
-  other two views. Failed jobs also show their last log line.
-- **Compact** shows one line per job. Click it for the full description, the
-  command, the latest log lines and, while the job runs, a cancel button.
-- **Detailed** shows the description, command and latest log lines of every job.
+A log follows new output until you scroll up, and again once you scroll back to the
+end. It shows at most the last 1 MB.
+
+In fullscreen mode you can also click a job to select it, click it again to open its
+log, and scroll with the mouse wheel. `/pi-job cancel ID` cancels a job without the
+list.
 
 ## Settings
 
@@ -122,7 +140,6 @@ Choose a view in `/pi-job` → **Job list**:
 | `quietMinutes` | 20 | Minutes without output before a reminder; 0 disables reminders |
 | `logLines` | 20 | How much of the log the agent sees in reminders and results |
 | `descriptionWords` | 20 | The most words in a new job's description; 0 turns descriptions off |
-| `jobList` | `"mixed"` | `"mixed"`, `"compact"` or `"detailed"` |
 | `bottomBar` | every item `"short"` | Items in order, such as `{ "id": "failed", "format": "long" }` |
 
 ## Other extensions

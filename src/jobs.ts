@@ -57,24 +57,32 @@ export function elapsed(job: Job) {
   return (job.endedAt ?? performance.now()) - job.startedAt;
 }
 
-// The log is created at launch and receives both stdout and stderr. Keep the
-// last reported write on the job so a reload can't repeat a reminder.
+/** Whether the job can still be cancelled. */
+export const active = (job: Job) => !job.stop && job.endedAt === undefined;
+
+// The log is created at launch and receives both stdout and stderr.
+function written(job: Job) {
+  try {
+    return statSync(job.log).mtimeMs;
+  } catch { /* Nothing is known about a missing log. */ }
+}
+
+/** How long the job has printed nothing. */
+export function quiet(job: Job, mtime = written(job)) {
+  return mtime === undefined ? 0 : Math.min(elapsed(job), Date.now() - mtime);
+}
+
+// Keep the last reported write on the job so a reload can't repeat a reminder.
 export function nextReminder(jobs: Job[], minutes: number) {
   if (!minutes) return;
   const threshold = minutes * 60_000;
   for (const job of jobs) {
     const age = elapsed(job);
-    if (job.stop || job.endedAt !== undefined || age < threshold || age >= job.minutes * 60_000) continue;
-    let mtime;
-    try {
-      mtime = statSync(job.log).mtimeMs;
-    } catch {
-      continue;
-    }
-    const quiet = Math.min(age, Date.now() - mtime);
-    if (quiet < threshold || job.remindedMtime === mtime) continue;
+    if (!active(job) || age < threshold || age >= job.minutes * 60_000) continue;
+    const mtime = written(job), silence = quiet(job, mtime);
+    if (silence < threshold || job.remindedMtime === mtime) continue;
     job.remindedMtime = mtime;
-    return { job, quiet };
+    return { job, quiet: silence };
   }
 }
 

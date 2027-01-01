@@ -316,6 +316,37 @@ test("switching sessions stops jobs instead of waking the next one", { timeout: 
   assert.match(s.results()[0], /^Background job #1 ended: stopped when the session closed after /);
 });
 
+test("leaving a session asks first while a job runs, and staying keeps the job", { timeout: 20000 }, async t => {
+  const s = await setup(t);
+  const asked: [string, string[]][] = [];
+  let answer: number | undefined;
+  const ui = { theme: { fg: (_: string, text: string) => text, getFgAnsi: () => "" }, setWidget() {}, setStatus() {}, notify() {},
+    select: async (title: string, options: string[]) => { asked.push([title, options]); return answer === undefined ? undefined : options[answer]; } };
+  await s.session.bindExtensions({ mode: "tui", uiContext: ui as never });
+  const leave = async () => [
+    await s.session.extensionRunner.emit({ type: "session_before_switch", reason: "new" }),
+    await s.session.extensionRunner.emit({ type: "session_before_switch", reason: "resume" }),
+    await s.session.extensionRunner.emit({ type: "session_before_fork", entryId: "1", position: "at" }),
+  ].map(result => result?.cancel ?? false);
+  assert.deepEqual([await leave(), asked.length], [[false, false, false], 0], "no job, no question");
+
+  await s.run("sleep 60");
+  assert.deepEqual(await leave(), [true, true, true], "Esc stays");
+  assert.match(asked[0][0], /^1 job is still running and will be stopped:\n#1  0:0\d  Test job$/);
+  assert.deepEqual(asked.map(([, options]) => options[1]),
+    ["Stop job #1 and start a new session", "Stop job #1 and open the other session", "Stop job #1 and leave this session"]);
+  answer = 0;
+  assert.deepEqual(await leave(), [true, true, true]);
+  assert.equal(s.busy(), "job");
+  answer = 1;
+  assert.deepEqual(await leave(), [false, false, false]);
+
+  for (let i = 0; i < 5; i++) await s.run("sleep 60");
+  await leave();
+  assert.match(asked.at(-1)![0], /^6 jobs are[^]*\n#4 .*\nand 2 more$/);
+  assert.deepEqual(s.errors, []);
+});
+
 /** Ends job #1 while an extension that shuts down before pi-job is still busy, and makes its turn start slowly. */
 async function overlap(s: Awaited<ReturnType<typeof setup>>) {
   let starting = false;
